@@ -50,6 +50,18 @@ jobs:
             if ($html.StatusCode -ne 200 -or $html.Content -notmatch 'id="scan">Run</button>') {
               throw 'Run button was not found'
             }
+            $settings = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings'
+            if ($null -eq $settings.configured -or $settings.configured.RANSOMWARE_LIVE_API_KEY -or $html.Content -notmatch 'id="api-settings"') {
+              throw 'Packaged API settings screen was not available'
+            }
+            $body = '{"values":{"RANSOMWARE_LIVE_API_KEY":"synthetic-smoke-key","RANSOMWARE_ENABLED":"0"}}'
+            $saved = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings' -Method Post -ContentType 'application/json' -Headers @{'Origin'='http://127.0.0.1:8789'; 'X-Watch-Action'='scan'} -Body $body
+            if (-not $saved.configured.RANSOMWARE_LIVE_API_KEY -or (($saved | ConvertTo-Json -Depth 8) -match 'synthetic-smoke-key')) {
+              throw 'Packaged API settings failed or disclosed a synthetic credential'
+            }
+            if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch\.env'))) {
+              throw 'Local .env file was not created'
+            }
             if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch\sources.txt'))) {
               throw 'Packaged configuration was not created'
             }
@@ -67,10 +79,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.0.0'
+          $tag = 'windows-v1.1.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch for Windows' --notes 'Local Windows dashboard with Run and Edit sources controls. Telegram and Tor require local setup. Only synthetic offline data was used in the executable smoke test.' 
+            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.1 for Windows' --notes 'Adds Ransomware.live API PRO and configurable SOCRadar read-only report collection, local masked API settings, Telegram sign-in, and full source ZIP. Provider adapters were tested with synthetic responses; live API access requires your own credentials.' 
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           }
           gh release upload $tag dist/IndiaCyberWatch.exe --clobber

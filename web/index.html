@@ -5,7 +5,7 @@
 <title>India Cyber Watch</title><link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Public threat intelligence</p></div></div><div class="top-right"><span id="activity" class="status">Loading</span><button id="scan">Run</button></div></header>
+<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Public threat intelligence</p></div></div><div class="top-right"><span id="activity" class="status">Loading</span><a class="secondary" href="#api-settings">API settings</a><button id="scan">Run</button></div></header>
 <main>
 <section class="intro"><div><h2>Threat overview</h2><p id="last">Waiting for first scan</p></div><div class="online"><span></span> Local workspace</div></section>
 <section class="metrics" aria-label="Threat metrics">
@@ -14,9 +14,41 @@
 <div class="metric"><p>Configured sources</p><strong id="sources">—</strong><small id="healthy">Source health</small></div>
 <div class="metric"><p>Last scan · new matches</p><strong id="added">—</strong><small id="interval">Scan interval</small></div>
 </section>
+<section class="panel settings-panel" id="api-settings">
+<div class="section-title"><div><h3>API settings</h3><p class="muted">Enter your own credentials. Keys are saved locally in <code>.env</code> and never sent to GitHub.</p></div><span class="pill ok">Local only</span></div>
+<form id="settings-form" autocomplete="off">
+<div class="provider-grid">
+<article class="provider-card"><div class="provider-head"><div><h4>Ransomware.live</h4><p class="muted">India victim reports · last 30 days</p></div><span id="ransomware-key-status" class="pill pending">No key</span></div>
+<label class="switch-line"><input type="checkbox" id="ransomware-enabled"> Enable API PRO collector</label>
+<label class="field">API PRO key<input type="password" id="ransomware-key" autocomplete="new-password" placeholder="Enter API key"></label>
+<label class="switch-line"><input id="ransomware-clear" type="checkbox"> Remove stored key</label>
+<a href="https://www.ransomware.live/my" target="_blank" rel="noopener noreferrer">Get your API key</a>
+</article>
+<article class="provider-card"><div class="provider-head"><div><h4>SOCRadar</h4><p class="muted">Licensed incident or ransomware-intelligence reports</p></div><span id="socradar-key-status" class="pill pending">No key</span></div>
+<label class="switch-line"><input type="checkbox" id="socradar-enabled"> Enable collector on manual Run</label>
+<label class="field">Read-only API key<input type="password" id="socradar-key" autocomplete="new-password" placeholder="Enter API key"></label>
+<label class="field">Company ID (if required)<input type="text" id="socradar-company" inputmode="numeric" placeholder="Your numeric company ID"></label>
+<label class="field">GET API endpoint<input type="text" id="socradar-url" placeholder="Copy endpoint from your API Reference"></label>
+<label class="field">Authentication<select id="socradar-auth"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key header</option><option value="api-key">API-Key header</option></select></label>
+<p class="muted">Choose a licensed ransomware feed or incident/alert metadata endpoint. Your provider may charge API credits. One request per scan; no automatic pagination.</p>
+<label class="switch-line"><input type="checkbox" id="socradar-auto"> Also allow scheduled SOCRadar scans (may consume credits)</label>
+<label class="switch-line"><input id="socradar-clear" type="checkbox"> Remove stored key</label>
+<a href="https://platform.socradar.com/" target="_blank" rel="noopener noreferrer">SOCRadar API management</a>
+</article>
+<article class="provider-card"><div class="provider-head"><div><h4>Telegram</h4><p class="muted">Authorized public reporting channels</p></div><span id="telegram-key-status" class="pill pending">Not configured</span></div>
+<label class="field">API ID<input type="text" id="telegram-id" inputmode="numeric" placeholder="Your API ID"></label>
+<label class="field">API hash<input type="password" id="telegram-hash" autocomplete="new-password" placeholder="Your API hash"></label>
+<label class="switch-line"><input id="telegram-clear" type="checkbox"> Remove stored API hash</label>
+<p class="muted">Save settings, then sign in through the local terminal. The Telegram session stays on your device.</p>
+<div class="settings-actions"><a href="https://my.telegram.org/" target="_blank" rel="noopener noreferrer">Get API ID and hash</a><button type="button" class="secondary" id="telegram-login">Telegram sign-in</button></div>
+</article>
+</div>
+<div class="settings-footer"><div><p id="settings-path" class="muted"></p><p class="muted" id="settings-overrides"></p><p id="settings-message" role="status"></p></div><button type="submit" id="save-settings">Save API settings</button></div>
+</form>
+</section>
 <section class="analyses"><article class="panel"><h3>Threat categories</h3><p class="muted">Reports may match more than one category.</p><div id="categories" class="bars"></div></article><article class="panel"><h3>Platform breakdown</h3><p class="muted">Matching reports by collection method.</p><div id="platforms" class="bars"></div></article></section>
 <section class="panel report"><div class="section-title"><div><h3>Intelligence reports</h3><p class="muted">Keyword-based leads, not verified incidents.</p></div><a id="export" class="secondary" href="/export.csv">Export CSV</a></div>
-<div class="filters"><label>Search<input id="q" placeholder="Region, sector or source"></label><label>Threat category<select id="category"><option value="">All categories</option><option>Ransomware</option><option>Data breach</option><option>Financial fraud</option><option>Malware</option><option>Cyber threat</option></select></label><label>Platform<select id="kind"><option value="">All platforms</option><option value="rss">Public RSS</option><option value="telegram">Telegram</option><option value="onion-rss">Onion reporting feed</option><option value="demo">Demo</option></select></label><label>Period<select id="days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><label class="check"><input type="checkbox" id="demo"> Include demo</label></div>
+<div class="filters"><label>Search<input id="q" placeholder="Region, sector or source"></label><label>Threat category<select id="category"><option value="">All categories</option><option>Ransomware</option><option>Data breach</option><option>Financial fraud</option><option>Malware</option><option>Cyber threat</option></select></label><label>Platform<select id="kind"><option value="">All platforms</option><option value="rss">Public RSS</option><option value="telegram">Telegram</option><option value="onion-rss">Onion reporting feed</option><option value="ransomware-live">Ransomware.live</option><option value="socradar">SOCRadar</option><option value="demo">Demo</option></select></label><label>Period<select id="days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><label class="check"><input type="checkbox" id="demo"> Include demo</label></div>
 <p class="muted" id="results"></p><div class="table-wrap"><table><thead><tr><th>Detected (IST)</th><th>Threat</th><th>Region</th><th>Sector</th><th>Source</th><th>Priority</th><th>Reference</th></tr></thead><tbody id="events"></tbody></table></div></section>
 <section class="panel"><div class="section-title"><div><h3>Source health</h3><p class="muted" id="workspace">Edit <code>sources.txt</code> or copy it to <code>sources.local.txt</code>.</p></div><button id="edit-sources" class="secondary">Edit sources</button></div><div id="errors" role="status"></div><div class="table-wrap"><table><thead><tr><th>Source</th><th>Platform</th><th>Status</th><th>Last checked (IST)</th><th>Details</th></tr></thead><tbody id="health"></tbody></table></div></section>
 <footer>Only authorized public reporting sources. Do not download suspicious files or redistribute leaked records. Verify leads before escalation.</footer>

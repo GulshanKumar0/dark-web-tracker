@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import shutil
 import sys
+import subprocess
 import threading
 import time
 import webbrowser
@@ -23,7 +24,7 @@ from email.utils import parsedate_to_datetime
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit, parse_qs
+from urllib.parse import urljoin, urlsplit, parse_qs, parse_qsl
 from xml.etree import ElementTree as ET
 
 ASSETS = Path(__file__).resolve().parent
@@ -44,6 +45,22 @@ MAX_BYTES = 2_000_000
 MAX_ITEMS = 250
 TELEGRAM_BATCH = 200
 TOR_PROXY = "socks5h://127.0.0.1:9050"
+PRO_API = "https://api-pro.ransomware.live/victims/"
+PRO_REPORTS = "https://www.ransomware.live/"
+SOC_REPORTS = "https://ransomware.socradar.io/"
+SECRET_KEYS = {"RANSOMWARE_LIVE_API_KEY", "SOCRADAR_API_KEY", "TELEGRAM_API_HASH"}
+PUBLIC_DEFAULTS = {
+    "RANSOMWARE_ENABLED": "0",
+    "SOCRADAR_ENABLED": "0",
+    "SOCRADAR_AUTOMATIC": "0",
+    "SOCRADAR_API_URL": "",
+    "SOCRADAR_COMPANY_ID": "",
+    "SOCRADAR_AUTH_MODE": "bearer",
+    "TELEGRAM_API_ID": "",
+}
+CONFIG_KEYS = set(PUBLIC_DEFAULTS) | SECRET_KEYS
+CONFIG_LOCK = threading.RLock()
+API_SOURCE_KINDS = {"ransomware-live", "socradar"}
 CATEGORIES = {
     "Ransomware": r"\bransomware\b|\bransom\s+attack\b|\bdouble extortion\b|रैनसमवेयर",
     "Data breach": r"\bdata\s+(?:breach|leak|exposure|theft)\b|\b(?:breached|exposed|leaked)\s+(?:database|records|data)\b|डेटा\s*लीक",
@@ -73,6 +90,9 @@ SECTORS = {
     "Education": r"\b(?:university|school|college|education)\b",
     "Critical infrastructure": r"\b(?:energy|power grid|electricity|telecom|transport|railway|airport)\b",
     "Technology": r"\b(?:software|technology|it services|telecom|cloud)\b",
+    "Manufacturing": r"\b(?:manufacturing|industrial|factory|automotive)\b",
+    "Retail": r"\b(?:retail|wholesale|e-commerce|commerce|consumer goods)\b",
+    "Construction": r"\b(?:construction|real estate|engineering)\b",
 }
 LOCK = threading.Lock()
 STATUS_LOCK = threading.Lock()
@@ -168,6 +188,279 @@ def connect():
             yield c
     finally:
         c.close()
+
+def env_values():
+    """Read only supported dotenv keys; never evaluate/expand the file."""
+    path = BASE / ".env"
+    values = {}
+    if path.exists():
+        if path.stat().st_size > 32000:
+            raise ValueError("Local .env exceeds the settings size limit.")
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, raw = line.split("=", 1)
+            key, raw = key.strip(), raw.strip()
+            if key not in CONFIG_KEYS:
+                continue
+            if raw.startswith('"'):
+                try:
+                    raw = json.loads(raw)
+                except ValueError:
+                    raise ValueError("Invalid quoted setting in local .env.") from None
+            if isinstance(raw, str):
+                values[key] = raw
+    return values
+
+def get_settings():
+    with CONFIG_LOCK:
+        values = dict(PUBLIC_DEFAULTS)
+        values.update(env_values())
+        for key in CONFIG_KEYS:
+            if key in os.environ:
+                values[key] = os.environ[key]
+        return values
+
+def enabled(v, key):
+    return str(v.get(key, "")).lower() in {"1", "true", "yes", "on"}
+
+def validate_soc_url(value, company_id=""):
+    """Send keys only to an official SOCRadar API host and read-only metadata routes."""
+    if not value:
+        raise ValueError("Enter the GET endpoint from your SOCRadar API Reference.")
+    if "{company_id}" in value:
+        if not re.fullmatch(r"[0-9]{1,18}", company_id):
+            raise ValueError("Enter a numeric SOCRadar Company ID for this endpoint.")
+        value = value.replace("{company_id}", company_id)
+    try:
+        p = urlsplit(value)
+        if p.scheme != "https" or p.hostname not in {"api.socradar.io", "api.socradar.com", "platform.socradar.com"} or p.username or p.password or p.port not in (None, 443) or p.fragment:
+            raise ValueError("Use an official SOCRadar HTTPS API URL.")
+        path = p.path.lower()
+        if not re.fullmatch(r"/[a-z0-9_/-]+", path) or "//" in path:
+            raise ValueError("Unsupported SOCRadar API path.")
+        if not re.search(r"(?:ransomware[-_/](?:intelligence|news|victims)|(?:^|/)(?:incidents|alerts)(?:/|$))", path):
+            raise ValueError("Use a ransomware intelligence, incident, or alert metadata endpoint.")
+        if re.search(r"(?:credentials|password|combolist|stealer|blackmarket|pii|downloads?|attachments?)", path):
+            raise ValueError("Raw sensitive-data or attachment endpoints are not supported.")
+        allowed = {"country", "country_code", "limit", "page", "page_size", "offset", "start_date", "end_date", "year", "month", "company_id", "severity", "status"}
+        for key, value in parse_qsl(p.query, keep_blank_values=True):
+            if key not in allowed or len(value) > 100 or not re.fullmatch(r"[A-Za-z0-9_ .:+-]*", value):
+                raise ValueError("Use supported non-secret filter parameters only, never include API keys in the URL.")
+            if key in {"limit", "page_size"} and (not value.isdigit() or not 1 <= int(value) <= 100):
+                raise ValueError("SOCRadar page size must be between 1 and 100.")
+        return p.geturl()
+    except ValueError:
+        raise
+
+def validate_config(key, raw):
+    if key not in CONFIG_KEYS or not isinstance(raw, str):
+        raise ValueError("Unsupported setting.")
+    raw = raw.strip()
+    if len(raw) > 2048 or any(ord(c) < 32 for c in raw):
+        raise ValueError("Invalid setting value.")
+    if key.endswith("_ENABLED") or key == "SOCRADAR_AUTOMATIC":
+        if raw not in ("0", "1"):
+            raise ValueError("Invalid toggle value.")
+    if key in {"SOCRADAR_COMPANY_ID", "TELEGRAM_API_ID"} and raw and not re.fullmatch(r"[0-9]{1,18}", raw):
+        raise ValueError("Company ID and Telegram API ID must be numeric.")
+    if key == "SOCRADAR_AUTH_MODE" and raw not in ("bearer", "x-api-key", "api-key"):
+        raise ValueError("Unsupported SOCRadar authentication mode.")
+    return raw
+
+def save_settings(payload):
+    """Atomically save explicitly changed settings without echoing secrets."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("values", {}), dict) or not isinstance(payload.get("clear", []), list):
+        raise ValueError("Invalid settings payload.")
+    with CONFIG_LOCK:
+        values = env_values()
+        for key, val in payload.get("values", {}).items():
+            val = validate_config(key, val)
+            if key not in SECRET_KEYS or val:
+                values[key] = val
+        for key in payload.get("clear", []):
+            if key not in SECRET_KEYS:
+                raise ValueError("Unsupported clear action.")
+            values.pop(key, None)
+        # Validate the URL separately, including a possible company-ID placeholder.
+        if values.get("SOCRADAR_API_URL"):
+            validate_soc_url(values["SOCRADAR_API_URL"], values.get("SOCRADAR_COMPANY_ID", os.environ.get("SOCRADAR_COMPANY_ID", "")))
+        BASE.mkdir(parents=True, exist_ok=True)
+        path = BASE / ".env"
+        # Create a private temporary file; never put settings into git or SQLite.
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix=".env.", dir=BASE)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                file.write("# Local credentials. Do not share or commit this file.\n")
+                for key in sorted(values):
+                    file.write(key + "=" + json.dumps(values[key], ensure_ascii=True) + "\n")
+            os.replace(tmp, path)
+            if os.name != "nt":
+                os.chmod(path, 0o600)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    return public_settings()
+
+def public_settings():
+    v = get_settings()
+    # Secrets never appear in the settings response or dashboard data.
+    public = {k: v.get(k, default) for k, default in PUBLIC_DEFAULTS.items()}
+    if public["SOCRADAR_API_URL"]:
+        try:
+            validate_soc_url(public["SOCRADAR_API_URL"], public["SOCRADAR_COMPANY_ID"])
+        except ValueError:
+            public["SOCRADAR_API_URL"] = ""
+    return {"values": public,
+            "configured": {k: bool(v.get(k)) for k in SECRET_KEYS},
+            "environment_overrides": sorted(k for k in CONFIG_KEYS if k in os.environ),
+            "config_path": str(BASE / ".env"),
+            "telegram_session": (DATA / "telegram.session").is_file()}
+
+def api_sources(settings):
+    sources = []
+    if enabled(settings, "RANSOMWARE_ENABLED"):
+        sources.append(Source("ransomware-live", "Ransomware.live", PRO_REPORTS, "global"))
+    if enabled(settings, "SOCRADAR_ENABLED"):
+        sources.append(Source("socradar", "SOCRadar", SOC_REPORTS, "global"))
+    return sources
+
+def http_json(url, headers, params=None):
+    """Bounded, verified HTTPS request. No redirects, automatic retries or raw logs."""
+    import requests
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.get(url, headers={"Accept": "application/json", "User-Agent": "IndiaCyberWatch/1.1", **headers},
+                         params=params, timeout=(8, 25), stream=True, allow_redirects=False) as res:
+            if res.status_code in (401, 403):
+                raise ValueError("API key rejected or missing endpoint permission.")
+            if res.status_code == 404:
+                raise ValueError("API endpoint not found; check the provider's API Reference.")
+            if res.status_code == 429:
+                raise ValueError("API rate limit reached; try again later.")
+            if res.is_redirect:
+                raise ValueError("API redirect blocked to protect credentials.")
+            if not 200 <= res.status_code < 300:
+                raise ValueError("Provider API returned HTTP " + str(res.status_code) + ".")
+            blob = bytearray()
+            for chunk in res.iter_content(32768):
+                blob.extend(chunk)
+                if len(blob) > MAX_BYTES:
+                    raise ValueError("API response exceeded the size limit. Use a smaller page.")
+            try:
+                return json.loads(blob)
+            except (ValueError, UnicodeError):
+                raise ValueError("API response was not valid JSON.") from None
+
+def json_rows(payload, names):
+    if isinstance(payload, list):
+        return [r for r in payload if isinstance(r, dict)]
+    if not isinstance(payload, dict) or payload.get("is_success") is False or payload.get("success") is False:
+        raise ValueError("Provider did not return a successful report list.")
+    for name in names:
+        child = payload.get(name)
+        if isinstance(child, list):
+            return [r for r in child if isinstance(r, dict)]
+        if isinstance(child, dict):
+            try:
+                return json_rows(child, names)
+            except ValueError:
+                continue
+    raise ValueError("Unexpected report response; check your API endpoint and access.")
+
+def primitive(row, *names):
+    for name in names:
+        val = row.get(name)
+        if isinstance(val, (str, int, float)) and val:
+            return str(val)[:500]
+    return ""
+
+def india_marker(row):
+    # Explicit country metadata or recognized India keywords only.
+    vals = []
+    for k in ("country", "country_code", "countryCode", "victim_country", "target_country", "location", "countries"):
+        v = row.get(k)
+        if isinstance(v, list):
+            vals.extend(str(x).strip().lower() for x in v if isinstance(x, (str, int)))
+        elif isinstance(v, dict):
+            vals.extend(str(v.get(x, "")).strip().lower() for x in ("code", "name", "country_code"))
+        elif isinstance(v, str):
+            vals.append(v.strip().lower())
+    if any(v in {"in", "ind", "india", "bharat", "भारत"} for v in vals):
+        return "India"
+    return ""
+
+def event_id(row, *fallback):
+    ident = primitive(row, "id", "victim_id", "alarm_id", "incident_id", "uuid")
+    if not ident:
+        ident = "|".join(fallback) if any(fallback) else ""
+    return hashlib.sha256(ident.encode("utf-8")).hexdigest() if ident else ""
+
+def report_date(row):
+    return iso_date(primitive(row, "discovered", "published", "published_at", "first_seen", "created_at", "date", "attackdate", "attack_date"))
+
+def ransomware_rows(payload):
+    rows = []
+    for item in json_rows(payload, ("victims", "data", "results"))[:1000]:
+        if not india_marker(item):
+            continue
+        date = report_date(item)
+        name = primitive(item, "victim", "victim_name", "name", "organization")
+        actor = primitive(item, "group", "group_name", "threat_actor")
+        ident = event_id(item, name, actor, date)
+        if not ident:
+            continue
+        # Do not ingest the post_url, screenshot, infostealer, extortion details or raw files.
+        sector = primitive(item, "activity", "sector", "industry", "victim_sector")
+        content = "India ransomware " + sector
+        rows.append((ident, content, PRO_REPORTS, date))
+    return rows
+
+def fetch_ransomware(settings):
+    key = settings.get("RANSOMWARE_LIVE_API_KEY")
+    if not key:
+        raise ValueError("Enter a Ransomware.live API PRO key in Settings.")
+    end = dt.datetime.now(UTC).date()
+    start = end - dt.timedelta(days=29)
+    month = start.replace(day=1)
+    all_rows = {}
+    while month <= end:
+        payload = http_json(PRO_API, {"X-API-KEY": key}, {"country":"IN","year":str(month.year),"month":f"{month.month:02d}"})
+        for row in ransomware_rows(payload):
+            if not row[3] or row[3][:10] >= start.isoformat():
+                all_rows[row[0]] = row
+        month = (month.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return list(all_rows.values())
+
+def socradar_rows(payload, url):
+    rows = []
+    is_ransom = "ransomware" in urlsplit(url).path.lower()
+    for item in json_rows(payload, ("data","incidents","alerts","victims","results","items"))[:1000]:
+        marker = india_marker(item)
+        # Only use bounded metadata fields transiently for classification.
+        words = " ".join(primitive(item, k) for k in ("title","name","category","type","incident_main_type","incident_sub_type","description","summary","sector","industry","activity","victim_sector","country","country_name"))
+        content = clean_text(" ".join((marker, "ransomware" if is_ransom else "", words)))
+        if not classify(content, "global"):
+            continue
+        date = report_date(item)
+        ident = event_id(item, primitive(item,"title","name","victim"), primitive(item,"group","threat_actor"), date)
+        if not ident:
+            continue
+        # Provider landing page only, never follow or retain links in raw incident data.
+        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date))
+    return rows
+
+def fetch_socradar(settings):
+    key = settings.get("SOCRADAR_API_KEY")
+    if not key:
+        raise ValueError("Enter a scoped SOCRadar API key in Settings.")
+    url = validate_soc_url(settings.get("SOCRADAR_API_URL",""), settings.get("SOCRADAR_COMPANY_ID",""))
+    mode = settings.get("SOCRADAR_AUTH_MODE", "bearer")
+    if mode not in ("bearer", "x-api-key", "api-key"):
+        raise ValueError("Choose a supported SOCRadar authentication method.")
+    headers = {"Authorization":"Bearer " + key} if mode == "bearer" else {("X-API-KEY" if mode == "x-api-key" else "API-Key"):key}
+    return socradar_rows(http_json(url, headers), url)
 
 def public_host(host):
     if not host or host.lower() == "localhost":
@@ -278,9 +571,10 @@ def record(c, src, ident, content, link, published, demo=False):
 
 def tg_client():
     from telethon import TelegramClient
-    api_id, api_hash = os.environ.get("TELEGRAM_API_ID"), os.environ.get("TELEGRAM_API_HASH")
+    settings = get_settings()
+    api_id, api_hash = settings.get("TELEGRAM_API_ID"), settings.get("TELEGRAM_API_HASH")
     if not api_id or not api_hash:
-        raise ValueError("Set TELEGRAM_API_ID and TELEGRAM_API_HASH locally.")
+        raise ValueError("Save Telegram API ID and hash in Settings, or set the environment variables locally.")
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     return TelegramClient(str(DATA / "telegram"), int(api_id), api_hash)
 
@@ -318,23 +612,31 @@ async def fetch_telegram(src, cursor):
     finally:
         await client.disconnect()
 
-def scan():
+def scan(automatic=False):
     if not LOCK.acquire(blocking=False):
         return
     try:
         with STATUS_LOCK:
             STATE.update(running=True, error="", added=0)
         sources, errors = load_sources()
+        settings = get_settings()
+        sources = sources + api_sources(settings)
         with STATUS_LOCK:
             STATE["error"] = "; ".join(errors)
         total = 0
         for src in sources:
+            if src.kind == "socradar" and automatic and not enabled(settings, "SOCRADAR_AUTOMATIC"):
+                continue
             with connect() as c:
                 old = c.execute("SELECT cursor FROM health WHERE source_key=?", (src.key,)).fetchone()
                 cursor = old["cursor"] if old else 0
             try:
                 if src.kind == "telegram":
                     rows, cursor = asyncio.run(fetch_telegram(src, cursor))
+                elif src.kind == "ransomware-live":
+                    rows = fetch_ransomware(settings)
+                elif src.kind == "socradar":
+                    rows = fetch_socradar(settings)
                 else:
                     rows = fetch_feed(src)
                 with connect() as c:
@@ -344,7 +646,7 @@ def scan():
                 total += count
             except Exception as e:
                 # Avoid printing API credentials, raw responses, or private server details.
-                detail = str(e)[:150] if type(e) is ValueError else type(e).__name__ + ": source unavailable"
+                detail = str(e)[:150] if type(e) is ValueError and src.kind not in ("telegram",) else type(e).__name__ + ": source unavailable"
                 with connect() as c:
                     c.execute("INSERT OR REPLACE INTO health VALUES (?,?,?,?,?,?,?)",
                               (src.key, src.label, src.kind, now(), "Error", detail, old["cursor"] if old else 0))
@@ -360,7 +662,7 @@ def scan():
 
 def schedule(interval):
     while True:
-        scan()
+        scan(automatic=True)
         time.sleep(interval)
 
 def seed_demo():
@@ -405,6 +707,7 @@ def query_events(params):
 def dashboard(params):
     events = query_events(params)
     sources, errors = load_sources()
+    sources = sources + api_sources(get_settings())
     with connect() as c:
         h = {row["source_key"]:dict(row) for row in c.execute("SELECT * FROM health")}
     health = [h.get(s.key, {"source":s.label,"kind":s.kind,"status":"Pending","checked":"","detail":"Not scanned yet"}) for s in sources]
@@ -412,7 +715,7 @@ def dashboard(params):
         state = STATE.copy()
     return {"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
-            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","telegram","onion-rss","demo")},
+            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","telegram","onion-rss","ransomware-live","socradar","demo")},
             "health":health, "state":state, "config_errors":errors}
 
 def csv_value(value):
@@ -450,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
                                   "text/css" if p.path.endswith(".css") else "text/javascript")
             if p.path == "/api/dashboard":
                 return self.reply(200, dashboard(params))
+            if p.path == "/api/settings":
+                return self.reply(200, public_settings())
             if p.path == "/export.csv":
                 out = io.StringIO()
                 writer = csv.writer(out)
@@ -467,6 +772,30 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin", "")
         if not self.allowed() or origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Watch-Action") != "scan":
             return self.reply(403, {"error":"Local dashboard only"})
+        if self.path == "/api/settings":
+            try:
+                count = int(self.headers.get("Content-Length", "0"))
+                if not 0 < count <= 16000 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    return self.reply(400, {"error":"Invalid settings request"})
+                payload = json.loads(self.rfile.read(count))
+                return self.reply(200, save_settings(payload))
+            except (ValueError, TypeError, OSError):
+                # Do not echo arbitrary input or keys back to the UI.
+                return self.reply(400, {"error":"Could not save settings. Check numeric IDs, the official read-only SOCRadar endpoint, and allowed authentication fields."})
+        if self.path == "/api/telegram-login":
+            try:
+                settings = get_settings()
+                if not settings.get("TELEGRAM_API_ID") or not settings.get("TELEGRAM_API_HASH"):
+                    return self.reply(400, {"error":"Save Telegram API ID and hash first."})
+                if sys.platform != "win32":
+                    return self.reply(400, {"error":"Run python app.py --telegram-login in your local terminal."})
+                if LOCK.locked():
+                    return self.reply(409, {"error":"Wait for the scan to finish before signing in."})
+                cmd = [sys.executable, "--telegram-login"] if FROZEN else [sys.executable, str(ASSETS / "app.py"), "--telegram-login"]
+                subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                return self.reply(200, {"status":"Complete authentication in the new terminal window."})
+            except OSError:
+                return self.reply(500, {"error":"Could not open the local Telegram login window."})
         if self.path == "/api/open-sources":
             try:
                 local_file = BASE / "sources.local.txt"

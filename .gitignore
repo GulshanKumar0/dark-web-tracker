@@ -5,3 +5,9 @@ data/
 .env
 *.session*
 sources.local.txt
+
+.env.*
+!.env.example
+build/
+dist/
+*.spec

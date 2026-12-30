@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const platform = {"rss":"Public RSS","telegram":"Telegram","onion-rss":"Onion RSS","demo":"Demo"};
+const platform = {"rss":"Public RSS","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
 const categories=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
 const required=["source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo"];
 let entries=[];
@@ -39,8 +39,10 @@ function reference(td,e){
     const button=document.createElement("button");button.className="secondary";button.textContent="Copy reference";button.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(url.href);button.textContent="Copied";}catch{window.prompt("Copy authorized report reference:",url.href);}});td.append(button);return;
   }
   if(url.protocol!=="https:"||e.kind==="telegram"&&(url.hostname!=="t.me"||!/^\/[A-Za-z][A-Za-z0-9_]{4,31}\/\d+$/.test(url.pathname))){td.textContent="Unavailable";return;}
-  if(e.kind!=="telegram"&&e.kind!=="rss"){td.textContent="Unavailable";return;}
-  const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Open report";td.append(a);
+  if(e.kind==="ransomware-live" && !["ransomware.live","www.ransomware.live"].includes(url.hostname)){td.textContent="Unavailable";return;}
+  if(e.kind==="socradar" && !["ransomware.socradar.io","platform.socradar.com"].includes(url.hostname)){td.textContent="Unavailable";return;}
+  if(!["telegram","rss","ransomware-live","socradar"].includes(e.kind)){td.textContent="Unavailable";return;}
+  const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=["ransomware-live","socradar"].includes(e.kind)?"Provider overview":"Open report";td.append(a);
 }
 function render(){
   const q=$("q").value.trim().toLowerCase(),category=$("category").value,kind=$("kind").value,days=Number($("days").value);
