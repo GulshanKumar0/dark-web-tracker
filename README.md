@@ -4,6 +4,12 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 **Reports are keyword matches, not verified attacks.** No credentials, stolen records, attachment contents, user identifiers, or raw forum messages are stored. Source URLs are report references, not download links. Never use the project to obtain leaked data or monitor private chats.
 
+## Windows executable
+
+Download the Windows build from the repository's [Releases page](https://github.com/GulshanKumar0/dark-web-tracker/releases). Open `IndiaCyberWatch.exe` to start the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Edit sources** to edit an ignored local copy. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+
+The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
+
 ## Quick start (Windows)
 
 1. Install Python 3.10+ from https://www.python.org/downloads/ and make sure the Python launcher is enabled.

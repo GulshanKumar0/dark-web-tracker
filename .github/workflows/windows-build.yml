@@ -1,0 +1,77 @@
+name: Build Windows executable
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app.py'
+      - 'web/**'
+      - 'requirements.txt'
+      - 'sources.txt'
+      - '.github/workflows/windows-build.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Run tests
+        run: python -m unittest discover -v
+      - name: Package the dashboard
+        run: python -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --collect-submodules telethon --collect-data certifi app.py
+      - name: Smoke test packaged dashboard without network collection
+        shell: pwsh
+        run: |
+          $env:WATCH_NO_BROWSER = '1'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'IndiaCyberWatch-smoketest'
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $proc = Start-Process -FilePath (Join-Path (Get-Location) 'dist\IndiaCyberWatch.exe') -ArgumentList '--offline','--demo','--port','8789' -PassThru
+          try {
+            $result = $null
+            for ($i=0; $i -lt 60; $i++) {
+              try {
+                $result = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/dashboard?demo=1' -TimeoutSec 2
+                break
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if ($null -eq $result -or $result.matching -ne 5 -or $result.high -ne 2 -or -not $result.packaged) {
+              throw 'Packaged dashboard smoke test failed'
+            }
+            $html = Invoke-WebRequest -Uri 'http://127.0.0.1:8789/' -UseBasicParsing
+            if ($html.StatusCode -ne 200 -or $html.Content -notmatch 'id="scan">Run</button>') {
+              throw 'Run button was not found'
+            }
+            if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch\sources.txt'))) {
+              throw 'Packaged configuration was not created'
+            }
+          } finally {
+            taskkill /PID $proc.Id /T /F 2>$null
+          }
+      - name: Upload tested EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: IndiaCyberWatch-Windows
+          path: dist/IndiaCyberWatch.exe
+          if-no-files-found: error
+      - name: Publish Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'windows-v1.0.0'
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch for Windows' --notes 'Local Windows dashboard with Run and Edit sources controls. Telegram and Tor require local setup. Only synthetic offline data was used in the executable smoke test.' 
+            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          }
+          gh release upload $tag dist/IndiaCyberWatch.exe --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed' }

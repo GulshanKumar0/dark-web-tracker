@@ -22,7 +22,7 @@ function render(d){
   $("healthy").textContent=d.health.filter(s=>s.status==="OK").length+" online · "+d.health.filter(s=>s.status==="Error").length+" errors";
   $("added").textContent=d.state.added;$("interval").textContent=d.state.interval?"Automatic every "+d.state.interval+" sec":"Automatic scanning disabled";
   $("last").textContent="Last scan: "+fmt(d.state.last_scan);$("activity").textContent=d.state.running?"Scanning…":"Ready";
-  $("activity").className="status"+(d.state.running?" running":"");$("scan").disabled=d.state.running;
+  $("activity").className="status"+(d.state.running?" running":"");$("scan").disabled=d.state.running; $("workspace").textContent="Config folder: "+d.workspace;
   bars("categories",d.category_counts);bars("platforms",d.source_counts,platform);
   $("results").textContent="Showing "+d.events.length+" of "+d.matching+" matching reports";
   $("events").replaceChildren();
@@ -35,5 +35,6 @@ function render(d){
 }
 async function refresh(){const g=++generation;const args=params();$("export").href="/export.csv?"+args;try{const r=await fetch("/api/dashboard?"+args);if(!r.ok)throw Error("Dashboard unavailable");const data=await r.json();if(g===generation)render(data);}catch(e){if(g===generation)$("activity").textContent="Cannot connect";}}
 $("scan").addEventListener("click",async()=>{try{$("scan").disabled=true;$("activity").textContent="Scan requested…";const r=await fetch("/api/scan",{method:"POST",headers:{"X-Watch-Action":"scan"}});if(!r.ok)throw Error("Scan unavailable");setTimeout(refresh,500);}catch{$("activity").textContent="Scan request failed";$("scan").disabled=false;}});
+$("edit-sources").addEventListener("click",async()=>{try{const r=await fetch("/api/open-sources",{method:"POST",headers:{"X-Watch-Action":"scan"}});const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to open sources");$("activity").textContent="Sources opened";}catch(e){$("errors").textContent=e.message;}});
 for(const id of ["q","category","kind","days","demo"])$(id).addEventListener(id==="q"?"input":"change",refresh);
 refresh();setInterval(refresh,5000);

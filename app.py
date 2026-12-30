@@ -12,6 +12,8 @@ import os
 import re
 import socket
 import sqlite3
+import shutil
+import sys
 import threading
 import time
 import webbrowser
@@ -23,10 +25,19 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit, parse_qs
 from xml.etree import ElementTree as ET
 
-BASE = Path(__file__).resolve().parent
+ASSETS = Path(__file__).resolve().parent
+FROZEN = bool(getattr(sys, "frozen", False))
+BASE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "IndiaCyberWatch" if FROZEN else ASSETS
 DATA = BASE / "data"
 DB = DATA / "watch.sqlite3"
 SOURCE_FILE = BASE / "sources.txt"
+
+def initialize_workspace():
+    """Keep writable configuration and local data outside a packaged executable."""
+    BASE.mkdir(parents=True, exist_ok=True)
+    if FROZEN and not SOURCE_FILE.exists():
+        shutil.copyfile(ASSETS / "sources.txt", SOURCE_FILE)
+
 UTC = dt.timezone.utc
 MAX_BYTES = 2_000_000
 MAX_ITEMS = 250
@@ -393,7 +404,7 @@ def dashboard(params):
     health = [h.get(s.key, {"source":s.label,"kind":s.kind,"status":"Pending","checked":"","detail":"Not scanned yet"}) for s in sources]
     with STATUS_LOCK:
         state = STATE.copy()
-    return {"events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
+    return {"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
             "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","telegram","onion-rss","demo")},
             "health":health, "state":state, "config_errors":errors}
@@ -427,9 +438,9 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(p.query)
         try:
             if p.path == "/":
-                return self.reply(200, (BASE/"web"/"index.html").read_bytes(),"text/html; charset=utf-8")
+                return self.reply(200, (ASSETS/"web"/"index.html").read_bytes(),"text/html; charset=utf-8")
             if p.path in ("/style.css","/dashboard.js"):
-                return self.reply(200, (BASE/"web"/p.path[1:]).read_bytes(),
+                return self.reply(200, (ASSETS/"web"/p.path[1:]).read_bytes(),
                                   "text/css" if p.path.endswith(".css") else "text/javascript")
             if p.path == "/api/dashboard":
                 return self.reply(200, dashboard(params))
@@ -450,6 +461,18 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin", "")
         if not self.allowed() or origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Watch-Action") != "scan":
             return self.reply(403, {"error":"Local dashboard only"})
+        if self.path == "/api/open-sources":
+            try:
+                local_file = BASE / "sources.local.txt"
+                if not local_file.exists():
+                    shutil.copyfile(SOURCE_FILE, local_file)
+                if sys.platform == "win32":
+                    os.startfile(str(local_file), "edit")
+                else:
+                    return self.reply(400, {"error":"Open sources.local.txt in your text editor."})
+                return self.reply(200, {"status":"Source configuration opened"})
+            except OSError:
+                return self.reply(500, {"error":"Unable to open source configuration; edit sources.local.txt manually."})
         if self.path != "/api/scan":
             return self.reply(404, {"error":"Not found"})
         threading.Thread(target=scan, daemon=True).start()
@@ -463,9 +486,11 @@ def main():
     p.add_argument("--interval", type=int, default=900, help="Scan interval seconds; minimum 60")
     p.add_argument("--demo", action="store_true", help="Seed labeled synthetic examples")
     p.add_argument("--offline", action="store_true", help="Disable scheduled network collection")
+    p.add_argument("--automatic", action="store_true", help="Automatically scan on startup, including in the Windows executable")
     p.add_argument("--once", action="store_true", help="Scan once and exit")
     p.add_argument("--telegram-login", action="store_true", help="Authorize Telegram locally")
     args = p.parse_args()
+    initialize_workspace()
     if args.telegram_login:
         asyncio.run(telegram_login()); return
     with connect():
@@ -475,12 +500,13 @@ def main():
     if args.once:
         scan()
         print(json.dumps(STATE, indent=2)); return
-    STATE["interval"] = 0 if args.offline else max(60, args.interval)
-    if not args.offline:
+    automatic = not args.offline and (not FROZEN or args.automatic)
+    STATE["interval"] = max(60, args.interval) if automatic else 0
+    if automatic:
         threading.Thread(target=schedule, args=(STATE["interval"],), daemon=True).start()
     url = f"http://127.0.0.1:{args.port}/"
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"India Cyber Watch: {url}")
+    print(f"India Cyber Watch: {url}\nConfiguration directory: {BASE}\nClick Run in the dashboard to scan.")
     if os.environ.get("WATCH_NO_BROWSER") != "1":
         threading.Timer(1, lambda:webbrowser.open(url)).start()
     try:
