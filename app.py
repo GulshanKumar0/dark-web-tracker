@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import webbrowser
+from contextlib import contextmanager
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -147,6 +148,7 @@ def load_sources(path=None):
             errors.append(f"Line {n}: {ex}")
     return sources, errors
 
+@contextmanager
 def connect():
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=15)
@@ -161,7 +163,11 @@ def connect():
       source_key TEXT PRIMARY KEY, source TEXT, kind TEXT, checked TEXT, status TEXT, detail TEXT, cursor INTEGER DEFAULT 0
     );
     """)
-    return c
+    try:
+        with c:
+            yield c
+    finally:
+        c.close()
 
 def public_host(host):
     if not host or host.lower() == "localhost":
@@ -467,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not local_file.exists():
                     shutil.copyfile(SOURCE_FILE, local_file)
                 if sys.platform == "win32":
-                    os.startfile(str(local_file), "edit")
+                    os.startfile(str(local_file))
                 else:
                     return self.reply(400, {"error":"Open sources.local.txt in your text editor."})
                 return self.reply(200, {"status":"Source configuration opened"})

@@ -55,7 +55,7 @@ python app.py --telegram-login
 python app.py
 ```
 
-Enter Telegram authentication information only in your local terminal. Do not put keys in sources.txt or GitHub. The login creates a sensitive local session under data/; protect it. The initial scan checks up to 200 recent messages per configured channel. Later scans process up to 200 newer messages in order. Not every historical message is collected, and edited/deleted posts are not synchronized. Telegram rate limits and availability apply.
+With the Windows executable, substitute `.\IndiaCyberWatch.exe --telegram-login` and `.\IndiaCyberWatch.exe` for the Python commands above (from the folder containing the executable). Enter Telegram authentication information only in your local terminal. Do not put keys in sources.txt or GitHub. The login creates a sensitive local session under data/; protect it. The initial scan checks up to 200 recent messages per configured channel. Later scans process up to 200 newer messages in order. Not every historical message is collected, and edited/deleted posts are not synchronized. Telegram rate limits and availability apply.
 
 Do not configure channels that trade stolen data, distribute malicious files, or contain private user information. The dashboard extracts only matching category/region/sector tags and direct public post references.
 
