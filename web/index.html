@@ -5,14 +5,28 @@
 <title>India Cyber Watch</title><link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Public threat intelligence</p></div></div><div class="top-right"><span id="activity" class="status">Loading</span><a class="secondary" href="#api-settings">API settings</a><button id="scan">Run</button></div></header>
+<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Public threat intelligence</p></div></div><div class="top-right"><span id="activity" class="status">Loading</span><a class="secondary" href="#source-settings">Sources &amp; keywords</a><a class="secondary" href="#api-settings">API settings</a><button id="scan">Run</button></div></header>
 <main>
 <section class="intro"><div><h2>Threat overview</h2><p id="last">Waiting for first scan</p></div><div class="online"><span></span> Local workspace</div></section>
 <section class="metrics" aria-label="Threat metrics">
-<div class="metric"><p>Matching reports</p><strong id="total">—</strong><small>Within selected period</small></div>
+<div class="metric"><p>Potential incidents</p><strong id="total">—</strong><small id="incident-detail">Grouped reporting leads</small></div>
 <div class="metric high"><p>High priority</p><strong id="high">—</strong><small>Data breaches &amp; ransomware</small></div>
 <div class="metric"><p>Configured sources</p><strong id="sources">—</strong><small id="healthy">Source health</small></div>
 <div class="metric"><p>Last scan · new matches</p><strong id="added">—</strong><small id="interval">Scan interval</small></div>
+</section>
+<section class="panel settings-panel" id="monitoring">
+<div class="section-title"><div><h3>Continuous monitoring</h3><p class="muted">The application and network must remain running. Use only sources you are authorized to monitor.</p></div></div>
+<div class="monitor-grid">
+<article class="provider-card"><div class="provider-head"><h4>Telegram live</h4><span class="pill pending" id="tg-status">Stopped</span></div><p id="tg-counts" class="muted">0 channels · 0 live posts · 0 new matches</p><p class="muted">Live updates for configured public reporting channels your account subscribes to; bounded catch-up checks every 30 seconds. No automatic joining.</p><div class="settings-actions"><button id="tg-start">Start Telegram live</button><button class="secondary" id="tg-stop">Stop</button></div></article>
+<article class="provider-card"><div class="provider-head"><h4>Incremental scheduled scans</h4><span class="pill pending" id="schedule-status">Stopped</span></div><label class="field">Interval<select id="schedule-interval"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">60 minutes</option></select></label><p class="muted">Checks authorized RSS/Atom feeds for changes and enabled providers. SOCRadar scheduled access is opt-in in API settings.</p><div class="settings-actions"><button id="schedule-start">Start schedule</button><button class="secondary" id="schedule-stop">Stop</button></div></article>
+</div><p id="monitor-message" role="status"></p>
+</section>
+<section class="panel settings-panel" id="source-settings">
+<div class="section-title"><div><h3>Sources &amp; keywords</h3><p class="muted">Edit your approved public reporting sources and literal matching rules. Changes are stored locally; no GitHub upload.</p></div><button id="load-config" class="secondary">Reload saved</button></div>
+<form id="config-form" autocomplete="off"><div class="monitor-grid">
+<article class="provider-card"><h4>Source list</h4><label class="field">One source per line: kind | label | address | global/india<textarea id="source-text" rows="12" spellcheck="false"></textarea></label><p class="muted">Types: rss, onion-rss (RSS/Atom only), telegram (public reporting username). Use india scope only for genuinely India-focused reporting sources.</p></article>
+<article class="provider-card"><h4>Custom keywords</h4><label class="field">India relevance phrases (one per line)<textarea id="region-keywords" rows="3"></textarea></label><div id="threat-keywords"></div><label class="field">Organization watchlist — one organization per line, aliases separated by |<textarea id="org-keywords" rows="4" placeholder="Example Organization | Example Org"></textarea></label><p class="muted">Built-in India and threat patterns remain active. Add specific names of organizations you are authorized to monitor. Organization aliases allow candidate cross-platform matching; raw names in incoming reports are not retained.</p></article>
+</div><div class="settings-footer"><p id="config-message" role="status"></p><button id="save-config" type="submit" disabled>Save sources &amp; keywords</button></div></form>
 </section>
 <section class="panel settings-panel" id="api-settings">
 <div class="section-title"><div><h3>API settings</h3><p class="muted">Enter your own credentials. Keys are saved locally in <code>.env</code> and never sent to GitHub.</p></div><span class="pill ok">Local only</span></div>
@@ -47,9 +61,9 @@
 </form>
 </section>
 <section class="analyses"><article class="panel"><h3>Threat categories</h3><p class="muted">Reports may match more than one category.</p><div id="categories" class="bars"></div></article><article class="panel"><h3>Platform breakdown</h3><p class="muted">Matching reports by collection method.</p><div id="platforms" class="bars"></div></article></section>
-<section class="panel report"><div class="section-title"><div><h3>Intelligence reports</h3><p class="muted">Keyword-based leads, not verified incidents.</p></div><a id="export" class="secondary" href="/export.csv">Export CSV</a></div>
+<section class="panel report"><div class="section-title"><div><h3>Consolidated threat leads</h3><p class="muted">Possible matches grouped by organization, primary category and publication dates within three days. Expand evidence to see individual references; not verified incidents.</p></div><a id="export" class="secondary" href="/export.csv">Export CSV</a></div>
 <div class="filters"><label>Search<input id="q" placeholder="Region, sector or source"></label><label>Threat category<select id="category"><option value="">All categories</option><option>Ransomware</option><option>Data breach</option><option>Financial fraud</option><option>Malware</option><option>Cyber threat</option></select></label><label>Platform<select id="kind"><option value="">All platforms</option><option value="rss">Public RSS</option><option value="telegram">Telegram</option><option value="onion-rss">Onion reporting feed</option><option value="ransomware-live">Ransomware.live</option><option value="socradar">SOCRadar</option><option value="demo">Demo</option></select></label><label>Period<select id="days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><label class="check"><input type="checkbox" id="demo"> Include demo</label></div>
-<p class="muted" id="results"></p><div class="table-wrap"><table><thead><tr><th>Detected (IST)</th><th>Threat</th><th>Region</th><th>Sector</th><th>Source</th><th>Priority</th><th>Reference</th></tr></thead><tbody id="events"></tbody></table></div></section>
+<p class="muted" id="results"></p><div class="table-wrap"><table><thead><tr><th>Detected (IST)</th><th>Threat</th><th>Region</th><th>Sector</th><th>Sources</th><th>Priority</th><th>Evidence</th></tr></thead><tbody id="events"></tbody></table></div></section>
 <section class="panel"><div class="section-title"><div><h3>Source health</h3><p class="muted" id="workspace">Edit <code>sources.txt</code> or copy it to <code>sources.local.txt</code>.</p></div><button id="edit-sources" class="secondary">Edit sources</button></div><div id="errors" role="status"></div><div class="table-wrap"><table><thead><tr><th>Source</th><th>Platform</th><th>Status</th><th>Last checked (IST)</th><th>Details</th></tr></thead><tbody id="health"></tbody></table></div></section>
 <footer>Only authorized public reporting sources. Do not download suspicious files or redistribute leaked records. Verify leads before escalation.</footer>
 </main><script src="/dashboard.js"></script></body></html>

@@ -19,7 +19,9 @@ import threading
 import time
 import webbrowser
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
+from collections import defaultdict
+import unicodedata
 from email.utils import parsedate_to_datetime
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +35,18 @@ BASE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "IndiaCyberWatch
 DATA = BASE / "data"
 DB = DATA / "watch.sqlite3"
 SOURCE_FILE = BASE / "sources.txt"
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+TG_STOP = threading.Event()
+TG_LOCK = threading.Lock()
+TG_THREAD = None
+TG_LOGIN = None
+TG_STATE = {"active": False, "status": "Stopped", "channels": 0, "received": 0, "added": 0}
+FEED_STOP = threading.Event()
+FEED_THREAD = None
+OFFLINE = False
 
 def initialize_workspace():
     """Keep writable configuration and local data outside a packaged executable."""
@@ -114,9 +128,72 @@ def now():
 def clean_text(s):
     return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]*>", " ", s or ""))).strip()[:20000]
 
-def classify(text, scope):
-    matches = [k for k, v in CATEGORIES.items() if re.search(v, text, re.I)]
+def load_rules():
+    path = BASE / "keywords.local.json"
+    if not path.exists():
+        return {"regions": [], "threats": {}, "organizations": []}
+    try:
+        return validate_rules(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return {"regions": [], "threats": {}, "organizations": []}
+
+def validate_rules(data):
+    if not isinstance(data, dict):
+        raise ValueError("Invalid keyword configuration.")
+    def phrases(vals, limit=100):
+        if not isinstance(vals, list) or len(vals)>limit:
+            raise ValueError("Too many keywords.")
+        result = []
+        for v in vals:
+            if not isinstance(v,str) or not 2<=len(v.strip())<=100 or any(ord(ch)<32 for ch in v):
+                raise ValueError("Use literal phrases of 2–100 characters.")
+            if v.strip() not in result:
+                result.append(v.strip())
+        return result
+    threats = data.get("threats", {})
+    if not isinstance(threats,dict) or set(threats)-set(CATEGORIES):
+        raise ValueError("Choose an existing threat category.")
+    orgs = data.get("organizations", [])
+    if not isinstance(orgs,list) or len(orgs)>100:
+        raise ValueError("Too many watched organizations.")
+    result = []
+    used = set()
+    for org in orgs:
+        aliases = phrases(org, 10)
+        if not aliases or any(len(a)<4 for a in aliases):
+            raise ValueError("Enter specific organization names or aliases (4+ characters).")
+        normalized = {normalize_org(a) for a in aliases}
+        if used & normalized:
+            raise ValueError("Organization aliases must not overlap.")
+        used |= normalized
+        result.append(aliases)
+    return {"regions":phrases(data.get("regions", [])), "threats":{k:phrases(v) for k,v in threats.items()}, "organizations":result}
+
+def literal_match(text, phrase):
+    return bool(re.search(r"(?<!\w)"+re.escape(phrase)+r"(?!\w)", text, re.I))
+
+def normalize_org(value):
+    return " ".join(re.findall(r"\w+",unicodedata.normalize("NFKC",value).casefold()))
+
+def org_token(name, rules):
+    norm = normalize_org(name)
+    if len(norm)<4:
+        return ""
+    for aliases in rules["organizations"]:
+        if norm in {normalize_org(a) for a in aliases}:
+            norm=normalize_org(aliases[0])
+            break
+    return digest("org:"+norm)
+
+def watched_tokens(text,rules):
+    return {org_token(aliases[0],rules) for aliases in rules["organizations"] if any(literal_match(text,a) for a in aliases)}
+
+def classify(text, scope, rules=None):
+    rules = load_rules() if rules is None else rules
+    matches = [k for k, v in CATEGORIES.items() if re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
     regions = [k for k, v in INDIA.items() if re.search(v, text, re.I)]
+    if any(literal_match(text,p) for p in rules["regions"]):
+        regions.append("Custom India keyword")
     if not matches or not (regions or scope == "india"):
         return None
     sectors = [k for k, v in SECTORS.items() if re.search(v, text, re.I)] or ["Unspecified"]
@@ -178,6 +255,16 @@ def connect():
     CREATE TABLE IF NOT EXISTS events(
       key TEXT PRIMARY KEY, source_key TEXT, source TEXT, kind TEXT, published TEXT, seen TEXT,
       categories TEXT, regions TEXT, sectors TEXT, priority TEXT, basis TEXT, link TEXT, demo INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS fingerprints(
+      source_key TEXT NOT NULL, item_key TEXT NOT NULL, fingerprint TEXT NOT NULL, checked TEXT NOT NULL,
+      PRIMARY KEY(source_key,item_key)
+    );
+    CREATE TABLE IF NOT EXISTS feed_cache(
+      source_key TEXT PRIMARY KEY, etag TEXT, modified TEXT, revision TEXT
+    );
+    CREATE TABLE IF NOT EXISTS correlation(
+      event_key TEXT PRIMARY KEY, org_token TEXT NOT NULL, incident_date TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS health(
       source_key TEXT PRIMARY KEY, source TEXT, kind TEXT, checked TEXT, status TEXT, detail TEXT, cursor INTEGER DEFAULT 0
@@ -414,7 +501,7 @@ def ransomware_rows(payload):
         # Do not ingest the post_url, screenshot, infostealer, extortion details or raw files.
         sector = primitive(item, "activity", "sector", "industry", "victim_sector")
         content = "India ransomware " + sector
-        rows.append((ident, content, PRO_REPORTS, date))
+        rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules())))
     return rows
 
 def fetch_ransomware(settings):
@@ -448,7 +535,7 @@ def socradar_rows(payload, url):
         if not ident:
             continue
         # Provider landing page only, never follow or retain links in raw incident data.
-        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date))
+        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date, org_token(primitive(item,"victim","victim_name","organization","organization_name","company_name"),load_rules())))
     return rows
 
 def fetch_socradar(settings):
@@ -469,7 +556,18 @@ def public_host(host):
         if not ipaddress.ip_address(val[4][0]).is_global:
             raise ValueError("Private or reserved addresses are not supported.")
 
-def fetch_feed(src):
+def rules_revision(src, rules):
+    return digest(json.dumps([src.scope,src.label,rules],ensure_ascii=False,sort_keys=True))
+
+def fetch_feed(src, rules=None):
+    rules=load_rules() if rules is None else rules
+    revision=rules_revision(src,rules)
+    with connect() as c:
+        cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
+    headers={"User-Agent":"IndiaCyberWatch/1.2","Accept":"application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    if cache and cache["revision"]==revision:
+        if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
+        if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
     import requests
     p = urlsplit(src.address)
     proxy = {"http": TOR_PROXY, "https": TOR_PROXY} if src.kind == "onion-rss" else {}
@@ -481,7 +579,9 @@ def fetch_feed(src):
         # Never follow redirects to another host, private infrastructure, or downloads.
         for attempt in range(3):
             with session.get(url, proxies=proxy, timeout=(10, 20), allow_redirects=False,
-                             stream=True, headers={"User-Agent": "IndiaCyberWatch/1.0", "Accept": "application/rss+xml,application/atom+xml,application/xml,text/xml"}) as r:
+                             stream=True, headers=headers) as r:
+                if r.status_code==304:
+                    return None, None
                 if r.is_redirect:
                     target = urljoin(url, r.headers.get("Location", ""))
                     t = urlsplit(target)
@@ -500,7 +600,7 @@ def fetch_feed(src):
                         raise ValueError("Feed size limit exceeded.")
                 if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", blob, re.I):
                     raise ValueError("XML declarations with entities are not supported.")
-                return parse_feed(src, bytes(blob))
+                return parse_feed(src, bytes(blob)), (r.headers.get("ETag","")[:500],r.headers.get("Last-Modified","")[:100],revision)
         raise ValueError("Too many redirects.")
 
 def iso_date(value):
@@ -557,17 +657,82 @@ def parse_feed(src, blob):
             break
     return rows
 
-def record(c, src, ident, content, link, published, demo=False):
-    result = classify(content, src.scope)
+def record(c, src, ident, content, link, published, organization="", demo=False, rules=None):
+    rules=load_rules() if rules is None else rules
+    result = classify(content, src.scope, rules)
     if not result:
         return 0
     cats, regions, sectors, priority, basis = result
-    key = hashlib.sha256((src.key + "|" + str(ident)).encode()).hexdigest()
-    # Raw messages, attachments, personal records, author IDs and credentials are never stored.
+    key = digest(src.key+"|"+str(ident))
     cur = c.execute("""INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (key, src.key, src.label, src.kind, published or "", now(), ", ".join(cats),
          ", ".join(regions), ", ".join(sectors), priority, basis, link, int(demo)))
+    tokens = watched_tokens(content,rules)
+    if organization:
+        tokens.add(organization)
+    # Only unambiguous, explicit organization matches with a reliable publication date.
+    c.execute("DELETE FROM correlation WHERE event_key=?",(key,))
+    if len(tokens)==1 and published and not demo:
+        c.execute("INSERT INTO correlation VALUES(?,?,?)",(key,next(iter(tokens)),published[:10]))
+    if not cur.rowcount:
+        c.execute("UPDATE events SET source=?,categories=?,regions=?,sectors=?,priority=?,basis=?,link=?,published=? WHERE key=?",
+                  (src.label,", ".join(cats),", ".join(regions),", ".join(sectors),priority,basis,link,published or "",key))
     return cur.rowcount
+
+def process_rows(c, src, rows, rules):
+    added=changed=0
+    revision=rules_revision(src,rules)
+    for row in rows:
+        ident,content,link,published,*extra=row
+        item=digest(str(ident))
+        fingerprint=digest(json.dumps([revision,content,link,published,*extra],ensure_ascii=False))
+        old=c.execute("SELECT fingerprint FROM fingerprints WHERE source_key=? AND item_key=?",(src.key,item)).fetchone()
+        if old and old["fingerprint"]==fingerprint:
+            continue
+        changed+=1
+        added+=record(c,src,*row,rules=rules)
+        c.execute("INSERT OR REPLACE INTO fingerprints VALUES(?,?,?,?)",(src.key,item,fingerprint,now()))
+    return added,changed
+
+def store_feed(c,src,rows,cache,rules):
+    if rows is None:
+        return 0,0
+    added,changed=process_rows(c,src,rows,rules)
+    if cache:
+        c.execute("INSERT OR REPLACE INTO feed_cache VALUES(?,?,?,?)",(src.key,*cache))
+    return added,changed
+
+def groups_for(events):
+    # Candidate clusters only: same exact organization fingerprint, same primary category,
+    # same demo flag, dated within a 3-day anchor window; no fuzzy victim guesses.
+    buckets=defaultdict(list)
+    singles=[]
+    for e in events:
+        if e.get("org_token") and e.get("incident_date"):
+            buckets[(e["org_token"],e["categories"].split(", ")[0])].append(e)
+        else:
+            singles.append([e])
+    for bucket in buckets.values():
+        cluster=[]; anchor=None
+        for e in sorted(bucket,key=lambda v:(v["incident_date"],v["key"])):
+            try: date=dt.date.fromisoformat(e["incident_date"])
+            except ValueError: singles.append([e]); continue
+            if anchor is None or (date-anchor).days>3:
+                if cluster: singles.append(cluster)
+                cluster=[]; anchor=date
+            cluster.append(e)
+        if cluster: singles.append(cluster)
+    groups=[]
+    # Do not consolidate separate reports from one platform alone.
+    singles=[group for members in singles for group in ([members] if len({v["kind"] for v in members})>1 else [[v] for v in members])]
+    for members in singles:
+        members.sort(key=lambda v:v["seen"],reverse=True)
+        kinds=sorted({v["kind"] for v in members})
+        # A group may represent repeated reporting, never independently confirmed attacks.
+        groups.append({"id":min(v["key"] for v in members),"members":members,"platforms":kinds,
+                       "correlated":len(kinds)>1,"seen":members[0]["seen"],
+                       "priority":"High" if any(v["priority"]=="High" for v in members) else "Review"})
+    return sorted(groups,key=lambda g:g["seen"],reverse=True)
 
 def tg_client():
     from telethon import TelegramClient
@@ -612,6 +777,156 @@ async def fetch_telegram(src, cursor):
     finally:
         await client.disconnect()
 
+def set_tg_status(**updates):
+    with STATUS_LOCK:
+        TG_STATE.update(updates)
+
+def configured_telegram():
+    return [src for src in load_sources()[0] if src.kind=="telegram"]
+
+def telegram_row(src,msg):
+    return (str(msg.id),clean_text(msg.message),f"https://t.me/{src.address}/{msg.id}",
+            msg.date.astimezone(UTC).isoformat(timespec="seconds") if msg.date else "")
+
+async def live_telegram():
+    from telethon import events, utils
+    from telethon.tl.types import Channel
+    client=tg_client()
+    active={}
+    async def on_message(event):
+        src=active.get(event.chat_id)
+        if not src or TG_STOP.is_set() or not event.message.message:
+            return
+        # A removed source is no longer processed, even between refreshes.
+        current={s.key:s for s in configured_telegram()}
+        src=current.get(src.key)
+        if not src:
+            return
+        try:
+            with connect() as c:
+                added,_=process_rows(c,src,[telegram_row(src,event.message)],load_rules())
+            with STATUS_LOCK:
+                TG_STATE["received"]+=1
+                TG_STATE["added"]+=added
+        except Exception:
+            set_tg_status(status="Local write error")
+    client.add_event_handler(on_message,events.NewMessage(incoming=True))
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            raise ValueError("Sign in to Telegram first.")
+        while not TG_STOP.is_set():
+            if not client.is_connected():
+                raise ConnectionError("Disconnected")
+            sources=configured_telegram()
+            active.clear()
+            for src in sources:
+                if TG_STOP.is_set(): break
+                try:
+                    entity=await client.get_entity(src.address)
+                    if not isinstance(entity,Channel) or not entity.username or entity.username.lower()!=src.address or getattr(entity,"restricted",False):
+                        raise ValueError("Not an eligible public reporting source.")
+                    active[utils.get_peer_id(entity)]=src
+                    # Catch-up with the same session, separate from live-event writes.
+                    # Live events do not advance the catch-up cursor and cannot skip intervening reports.
+                    with connect() as c:
+                        old=c.execute("SELECT cursor FROM health WHERE source_key=?",(src.key,)).fetchone()
+                    cursor=old["cursor"] if old else 0
+                    kwargs={"limit":TELEGRAM_BATCH}
+                    if cursor: kwargs.update(min_id=cursor,reverse=True)
+                    rows=[]
+                    async for msg in client.iter_messages(entity,**kwargs):
+                        if TG_STOP.is_set(): break
+                        cursor=max(cursor,msg.id)
+                        if msg.message: rows.append(telegram_row(src,msg))
+                    with connect() as c:
+                        added,changed=process_rows(c,src,rows,load_rules())
+                        c.execute("INSERT OR REPLACE INTO health VALUES(?,?,?,?,?,?,?)",(src.key,src.label,src.kind,now(),"OK",f"Live + catch-up; {changed} new/changed; {added} new matches",cursor))
+                    with STATUS_LOCK:
+                        TG_STATE["added"]+=added
+                except Exception as e:
+                    with connect() as c:
+                        c.execute("INSERT INTO health VALUES(?,?,?,?,?,?,0) ON CONFLICT(source_key) DO UPDATE SET checked=excluded.checked,status=excluded.status,detail=excluded.detail",
+                                  (src.key,src.label,src.kind,now(),"Error",type(e).__name__+": source unavailable"))
+            set_tg_status(status="Listening" if active else "No eligible channels",channels=len(active))
+            # Joined public channels send live updates; authorized public non-member feeds
+            # can still be checked in the periodic bounded catch-up. Never auto-join.
+            for _ in range(60):
+                if TG_STOP.is_set() or not client.is_connected(): break
+                await asyncio.sleep(0.5)
+    finally:
+        await client.disconnect()
+
+def telegram_worker():
+    try:
+        while not TG_STOP.is_set():
+            try:
+                set_tg_status(status="Connecting",channels=0)
+                asyncio.run(live_telegram())
+            except ValueError:
+                set_tg_status(status="Check Telegram credentials and sign-in",channels=0)
+                break
+            except Exception:
+                set_tg_status(status="Disconnected; retrying in 30 seconds",channels=0)
+                TG_STOP.wait(30)
+    finally:
+        set_tg_status(active=False,channels=0,status="Stopped" if TG_STOP.is_set() else "Check Telegram credentials and sign-in")
+        TG_LOCK.release()
+
+def start_telegram_live():
+    global TG_THREAD
+    if OFFLINE: raise ValueError("Offline mode: background monitoring is disabled.")
+    if TG_THREAD and TG_THREAD.is_alive(): return
+    settings=get_settings()
+    if not settings.get("TELEGRAM_API_ID") or not settings.get("TELEGRAM_API_HASH"):
+        raise ValueError("Save Telegram API ID and hash first.")
+    if not configured_telegram(): raise ValueError("Add an authorized public Telegram reporting channel first.")
+    if not TG_LOCK.acquire(blocking=False): raise ValueError("Wait for Telegram scanning or sign-in to finish.")
+    if TG_LOGIN is not None and TG_LOGIN.poll() is None:
+        TG_LOCK.release(); raise ValueError("Finish Telegram sign-in first.")
+    TG_STOP.clear()
+    set_tg_status(active=True,status="Connecting",channels=0,received=0,added=0)
+    TG_THREAD=threading.Thread(target=telegram_worker,daemon=True)
+    TG_THREAD.start()
+
+def source_path():
+    path=BASE/"sources.local.txt"
+    return path if path.exists() else SOURCE_FILE
+
+def configuration():
+    path=source_path()
+    try: raw=path.read_text(encoding="utf-8-sig")
+    except OSError: raw=""
+    rules=load_rules()
+    return {"sources":raw,"rules":rules,"revision":digest(raw+json.dumps(rules,sort_keys=True,ensure_ascii=False))}
+
+def save_configuration(payload):
+    if not isinstance(payload,dict): raise ValueError("Invalid configuration.")
+    with CONFIG_LOCK:
+        if payload.get("revision")!=configuration()["revision"]:
+            raise ValueError("Configuration changed; reload before saving.")
+        raw=payload.get("sources")
+        rules=validate_rules(payload.get("rules"))
+        if not isinstance(raw,str) or len(raw)>50000 or len(raw.splitlines())>300:
+            raise ValueError("Limit source list to 300 lines.")
+        seen=set()
+        for n,line in enumerate(raw.splitlines(),1):
+            if not line.strip() or line.lstrip().startswith("#"): continue
+            try:
+                kind,label,address,scope=[v.strip() for v in line.split("|")]
+                if not label or len(label)>80 or scope not in ("global","india"): raise ValueError()
+                src=Source(kind,label,validated_address(kind,address),scope)
+                if src.key in seen: raise ValueError()
+                seen.add(src.key)
+            except ValueError:
+                raise ValueError(f"Check source line {n}: kind | label | address | india/global; no duplicates.")
+        BASE.mkdir(parents=True,exist_ok=True)
+        for path,value in ((BASE/"sources.local.txt",raw),(BASE/"keywords.local.json",json.dumps(rules,ensure_ascii=False,indent=2))):
+            temp=path.with_suffix(path.suffix+".tmp")
+            temp.write_text(value,encoding="utf-8")
+            os.replace(temp,path)
+        return configuration()
+
 def scan(automatic=False):
     if not LOCK.acquire(blocking=False):
         return
@@ -620,6 +935,7 @@ def scan(automatic=False):
             STATE.update(running=True, error="", added=0)
         sources, errors = load_sources()
         settings = get_settings()
+        rules = load_rules()
         sources = sources + api_sources(settings)
         with STATUS_LOCK:
             STATE["error"] = "; ".join(errors)
@@ -632,17 +948,28 @@ def scan(automatic=False):
                 cursor = old["cursor"] if old else 0
             try:
                 if src.kind == "telegram":
-                    rows, cursor = asyncio.run(fetch_telegram(src, cursor))
+                    if not TG_LOCK.acquire(blocking=False):
+                        continue
+                    try:
+                        if TG_LOGIN is not None and TG_LOGIN.poll() is None:
+                            continue
+                        rows, cursor = asyncio.run(fetch_telegram(src, cursor))
+                    finally:
+                        TG_LOCK.release()
                 elif src.kind == "ransomware-live":
                     rows = fetch_ransomware(settings)
                 elif src.kind == "socradar":
                     rows = fetch_socradar(settings)
                 else:
-                    rows = fetch_feed(src)
+                    rows, cache = fetch_feed(src,rules)
                 with connect() as c:
-                    count = sum(record(c, src, *row) for row in rows)
+                    if src.kind in ("rss","onion-rss"):
+                        count,changed=store_feed(c,src,rows,cache,rules)
+                    else:
+                        count,changed=process_rows(c,src,rows,rules)
+                    detail="Feed unchanged (HTTP 304)" if rows is None else f"{len(rows)} checked; {changed} new/changed; {count} new matches"
                     c.execute("INSERT OR REPLACE INTO health VALUES (?,?,?,?,?,?,?)",
-                              (src.key, src.label, src.kind, now(), "OK", f"{len(rows)} entries checked; {count} new matches", cursor))
+                              (src.key, src.label, src.kind, now(), "OK", detail, cursor))
                 total += count
             except Exception as e:
                 # Avoid printing API credentials, raw responses, or private server details.
@@ -661,9 +988,23 @@ def scan(automatic=False):
         LOCK.release()
 
 def schedule(interval):
-    while True:
-        scan(automatic=True)
-        time.sleep(interval)
+    try:
+        while not FEED_STOP.is_set():
+            scan(automatic=True)
+            if FEED_STOP.wait(interval): break
+    finally:
+        with STATUS_LOCK: STATE["interval"]=0
+
+def start_schedule(interval):
+    global FEED_THREAD
+    if OFFLINE: raise ValueError("Offline mode: background monitoring is disabled.")
+    if FEED_THREAD and FEED_THREAD.is_alive(): raise ValueError("Stop the current schedule and wait for its scan to finish.")
+    if interval not in (60,300,900,1800,3600): raise ValueError("Choose a supported scan interval.")
+    FEED_STOP.clear()
+    with STATUS_LOCK: STATE["interval"]=interval
+    FEED_THREAD=threading.Thread(target=schedule,args=(interval,),daemon=True)
+    FEED_THREAD.start()
+
 
 def seed_demo():
     src = Source("demo", "Synthetic examples", "demo", "india")
@@ -702,7 +1043,7 @@ def query_events(params):
         clauses.append("kind = ?")
         values.append(kind)
     with connect() as c:
-        return [dict(row) for row in c.execute("SELECT * FROM events WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+        return [dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date FROM events LEFT JOIN correlation ON events.key=correlation.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
 
 def dashboard(params):
     events = query_events(params)
@@ -713,10 +1054,12 @@ def dashboard(params):
     health = [h.get(s.key, {"source":s.label,"kind":s.kind,"status":"Pending","checked":"","detail":"Not scanned yet"}) for s in sources]
     with STATUS_LOCK:
         state = STATE.copy()
+        tg = TG_STATE.copy()
+    groups=groups_for(events)
     return {"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
             "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","telegram","onion-rss","ransomware-live","socradar","demo")},
-            "health":health, "state":state, "config_errors":errors}
+            "health":health, "state":state, "telegram_live":tg,"groups":groups[:1000],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
 
 def csv_value(value):
     v = str(value or "")
@@ -755,13 +1098,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, dashboard(params))
             if p.path == "/api/settings":
                 return self.reply(200, public_settings())
+            if p.path == "/api/configuration":
+                return self.reply(200, configuration())
             if p.path == "/export.csv":
                 out = io.StringIO()
                 writer = csv.writer(out)
                 fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo")
-                writer.writerow(fields)
-                for row in query_events(params):
-                    writer.writerow([csv_value(row[k]) for k in fields])
+                writer.writerow((*fields,"incident_id"))
+                for g in groups_for(query_events(params)):
+                    for row in g["members"]:
+                        writer.writerow([csv_value(row[k]) for k in fields]+[g["id"]])
                 # Onion and Telegram links are report references only.
                 return self.reply(200, out.getvalue().encode("utf-8-sig"),"text/csv; charset=utf-8",
                                   {"Content-Disposition":'attachment; filename="india-threat-matches.csv"'})
@@ -769,9 +1115,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(500, {"error":"Local dashboard error. Check sources.txt and local database."})
         return self.reply(404, {"error":"Not found"})
     def do_POST(self):
+        global TG_LOGIN
         origin = self.headers.get("Origin", "")
         if not self.allowed() or origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Watch-Action") != "scan":
             return self.reply(403, {"error":"Local dashboard only"})
+        if self.path in ("/api/configuration","/api/monitor"):
+            try:
+                count=int(self.headers.get("Content-Length","0"))
+                if not 0<count<=180000 or self.headers.get("Content-Type","").split(";")[0]!="application/json":
+                    raise ValueError("Invalid local request.")
+                payload=json.loads(self.rfile.read(count))
+                if not isinstance(payload,dict): raise ValueError("Invalid request.")
+                if self.path=="/api/configuration":
+                    return self.reply(200,save_configuration(payload))
+                action=payload.get("action")
+                if action=="telegram-start": start_telegram_live()
+                elif action=="telegram-stop":
+                    TG_STOP.set()
+                    if TG_STATE["active"]: set_tg_status(status="Stopping")
+                elif action=="schedule-start": start_schedule(int(payload.get("interval",300)))
+                elif action=="schedule-stop": FEED_STOP.set()
+                else: raise ValueError("Unknown monitoring action.")
+                return self.reply(200,{"status":"Monitoring control updated"})
+            except ValueError as e:
+                return self.reply(400,{"error":str(e)[:180]})
+            except (TypeError,OSError):
+                return self.reply(400,{"error":"Could not update local configuration."})
         if self.path == "/api/settings":
             try:
                 count = int(self.headers.get("Content-Length", "0"))
@@ -789,10 +1158,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {"error":"Save Telegram API ID and hash first."})
                 if sys.platform != "win32":
                     return self.reply(400, {"error":"Run python app.py --telegram-login in your local terminal."})
-                if LOCK.locked():
-                    return self.reply(409, {"error":"Wait for the scan to finish before signing in."})
+                if LOCK.locked() or TG_LOCK.locked() or (TG_LOGIN is not None and TG_LOGIN.poll() is None):
+                    return self.reply(409, {"error":"Stop live monitoring and wait for the scan or login to finish."})
                 cmd = [sys.executable, "--telegram-login"] if FROZEN else [sys.executable, str(ASSETS / "app.py"), "--telegram-login"]
-                subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                TG_LOGIN = subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
                 return self.reply(200, {"status":"Complete authentication in the new terminal window."})
             except OSError:
                 return self.reply(500, {"error":"Could not open the local Telegram login window."})
@@ -816,6 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 def main():
+    global OFFLINE
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--interval", type=int, default=900, help="Scan interval seconds; minimum 60")
@@ -825,6 +1195,7 @@ def main():
     p.add_argument("--once", action="store_true", help="Scan once and exit")
     p.add_argument("--telegram-login", action="store_true", help="Authorize Telegram locally")
     args = p.parse_args()
+    OFFLINE=args.offline
     initialize_workspace()
     if args.telegram_login:
         asyncio.run(telegram_login()); return
@@ -838,7 +1209,10 @@ def main():
     automatic = not args.offline and (not FROZEN or args.automatic)
     STATE["interval"] = max(60, args.interval) if automatic else 0
     if automatic:
-        threading.Thread(target=schedule, args=(STATE["interval"],), daemon=True).start()
+        FEED_STOP.clear()
+        global FEED_THREAD
+        FEED_THREAD=threading.Thread(target=schedule,args=(STATE["interval"],),daemon=True)
+        FEED_THREAD.start()
     url = f"http://127.0.0.1:{args.port}/"
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"India Cyber Watch: {url}\nConfiguration directory: {BASE}\nClick Run in the dashboard to scan.")
@@ -849,6 +1223,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        TG_STOP.set()
+        FEED_STOP.set()
         httpd.server_close()
 
 if __name__ == "__main__":

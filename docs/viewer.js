@@ -22,7 +22,7 @@ function parseCsv(input){
   if(!rows.length)throw Error("CSV file is empty.");
   const header=rows.shift().map(v=>v.trim());
   if(required.some(k=>!header.includes(k)))throw Error("Use the CSV exported by India Cyber Watch.");
-  return rows.slice(0,10000).filter(r=>r.length===header.length).map(r=>Object.fromEntries(header.map((k,i)=>[k,r[i]]))).map(r=>Object.fromEntries(required.map(k=>[k,(r[k]||"").slice(0,1000)])));
+  return rows.slice(0,10000).filter(r=>r.length===header.length).map(r=>Object.fromEntries(header.map((k,i)=>[k,r[i]]))).map(r=>Object.fromEntries([...required,"incident_id"].map(k=>[k,(r[k]||"").slice(0,1000)])));
 }
 const fmt=value=>{if(!value)return "—";const d=new Date(value);return Number.isNaN(d.getTime())?"—":d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"});};
 function cell(row,text){const td=document.createElement("td");td.textContent=text;row.append(td);return td;}
@@ -47,11 +47,17 @@ function reference(td,e){
 function render(){
   const q=$("q").value.trim().toLowerCase(),category=$("category").value,kind=$("kind").value,days=Number($("days").value);
   const matches=entries.filter(e=>(!q||[e.source,e.categories,e.regions,e.sectors].join(" ").toLowerCase().includes(q))&&(!category||e.categories.split(", ").includes(category))&&(!kind||e.kind===kind)&&(!days||new Date(e.seen).getTime()>=Date.now()-days*86400000));
-  $("total").textContent=matches.length;$("high").textContent=matches.filter(e=>e.priority==="High").length;$("sources").textContent=new Set(matches.map(e=>e.source)).size;$("loaded").textContent=entries.length;
+  const byId=new Map();matches.forEach((e,i)=>{const id=/^[a-f0-9]{64}$/.test(e.incident_id||"")?e.incident_id:"row-"+i;const key=id+"-"+e.demo;if(!byId.has(key))byId.set(key,[]);byId.get(key).push(e);});const groups=[...byId.values()];
+  $("total").textContent=groups.length;$("incident-detail").textContent=matches.length+" reports · "+groups.filter(g=>new Set(g.map(e=>e.kind)).size>1).length+" cross-platform candidates";$("high").textContent=matches.filter(e=>e.priority==="High").length;$("sources").textContent=new Set(matches.map(e=>e.source)).size;$("loaded").textContent=entries.length;
   bars("categories",Object.fromEntries(categories.map(c=>[c,matches.filter(e=>e.categories.split(", ").includes(c)).length])));bars("platforms",Object.fromEntries(Object.keys(platform).map(k=>[k,matches.filter(e=>e.kind===k).length])),platform);
-  $("results").textContent="Showing "+Math.min(matches.length,1000)+" of "+matches.length+" matching reports";
-  $("events").replaceChildren();if(!matches.length)empty($("events"),"No matching reports. Import a CSV or load labeled demo data.");
-  for(const e of matches.slice(0,1000)){const row=document.createElement("tr");const date=cell(row,fmt(e.seen));if(e.published)note(date,"Published "+fmt(e.published));cell(row,e.categories);cell(row,e.regions);cell(row,e.sectors);const src=cell(row,e.source);note(src,platform[e.kind]||e.kind);const pr=cell(row,"");badge(pr,e.priority);note(pr,e.basis+(e.demo==="1"?" · SYNTHETIC":""));reference(cell(row,""),e);$("events").append(row);}
+  $("results").textContent="Showing "+Math.min(groups.length,1000)+" of "+groups.length+" potential incidents · "+matches.length+" matching reports";
+  $("events").replaceChildren();if(!groups.length)empty($("events"),"No matching reports. Import a CSV or load labeled demo data.");
+  for(const group of groups.slice(0,1000)){
+    const e=group[0],row=document.createElement("tr"),vals=k=>[...new Set(group.flatMap(v=>v[k].split(", ")))].join(", "),kinds=[...new Set(group.map(v=>v.kind))];
+    const date=cell(row,fmt(e.seen));if(e.published)note(date,"Published "+fmt(e.published));cell(row,vals("categories"));cell(row,vals("regions"));cell(row,vals("sectors"));const src=cell(row,kinds.map(k=>platform[k]||k).join(", "));note(src,group.length+" report"+(group.length===1?"":"s"));
+    const pr=cell(row,"");badge(pr,group.some(m=>m.priority==="High")?"High":"Review");note(pr,kinds.length>1?"Possible cross-platform match":e.basis+(e.demo==="1"?" · SYNTHETIC":""));const td=cell(row,"");td.className="evidence";const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="View "+group.length+" reference"+(group.length===1?"":"s");details.append(summary);
+    for(const m of group){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));reference(item,m);details.append(item);}td.append(details);$("events").append(row);
+  }
 }
 $("file").addEventListener("change",async()=>{
   const file=$("file").files[0];if(!file)return;

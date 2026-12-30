@@ -8,6 +8,8 @@ on:
       - 'web/**'
       - 'requirements.txt'
       - 'sources.txt'
+      - 'keywords.example.json'
+      - 'test_watch.py'
       - '.github/workflows/windows-build.yml'
 
 permissions:
@@ -59,6 +61,13 @@ jobs:
             if (-not $saved.configured.RANSOMWARE_LIVE_API_KEY -or (($saved | ConvertTo-Json -Depth 8) -match 'synthetic-smoke-key')) {
               throw 'Packaged API settings failed or disclosed a synthetic credential'
             }
+            $config = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/configuration'
+            if ($null -eq $config.rules -or $html.Content -notmatch 'id="source-settings"' -or $html.Content -notmatch 'id="tg-start"') {
+              throw 'New monitoring and keyword controls unavailable'
+            }
+            $config.rules.regions = @('Synthetic Region')
+            $savedConfig = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/configuration' -Method Post -ContentType 'application/json' -Headers @{'Origin'='http://127.0.0.1:8789'; 'X-Watch-Action'='scan'} -Body ($config | ConvertTo-Json -Depth 8)
+            if ($savedConfig.rules.regions[0] -ne 'Synthetic Region' -or $result.incidents -ne 5) { throw 'Keyword settings or correlation smoke test failed' }
             if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch\.env'))) {
               throw 'Local .env file was not created'
             }
@@ -79,10 +88,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.1.0'
+          $tag = 'windows-v1.2.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.1 for Windows' --notes 'Adds Ransomware.live API PRO and configurable SOCRadar read-only report collection, local masked API settings, Telegram sign-in, and full source ZIP. Provider adapters were tested with synthetic responses; live API access requires your own credentials.' 
+            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.2 for Windows' --notes 'Adds Telegram live mode, incremental reporting-feed checks, local source and keyword settings, possible incident correlation, and source ZIP. Tested with synthetic responses; live account access requires your own settings.' 
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           }
           gh release upload $tag dist/IndiaCyberWatch.exe --clobber

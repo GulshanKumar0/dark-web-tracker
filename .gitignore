@@ -11,3 +11,6 @@ sources.local.txt
 build/
 dist/
 *.spec
+
+keywords.local.json
+*.tmp

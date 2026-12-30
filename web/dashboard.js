@@ -18,16 +18,32 @@ function sourceLink(td,e){
   const a=document.createElement("a");a.href=e.link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=["ransomware-live","socradar"].includes(e.kind)?"Provider overview":"Open report";td.append(a);
 }
 function render(d){
-  $("total").textContent=d.matching;$("high").textContent=d.high;$("sources").textContent=d.health.length;
+  $("total").textContent=d.incidents;$("incident-detail").textContent=d.matching+" reports · "+d.correlated+" cross-platform candidates";$("high").textContent=d.high;$("sources").textContent=d.health.length;
   $("healthy").textContent=d.health.filter(s=>s.status==="OK").length+" online · "+d.health.filter(s=>s.status==="Error").length+" errors";
   $("added").textContent=d.state.added;$("interval").textContent=d.state.interval?"Automatic every "+d.state.interval+" sec":"Automatic scanning disabled";
   $("last").textContent="Last scan: "+fmt(d.state.last_scan);$("activity").textContent=d.state.running?"Scanning…":"Ready";
   $("activity").className="status"+(d.state.running?" running":"");$("scan").disabled=d.state.running; $("workspace").textContent="Config folder: "+d.workspace;
   bars("categories",d.category_counts);bars("platforms",d.source_counts,platform);
-  $("results").textContent="Showing "+d.events.length+" of "+d.matching+" matching reports";
+  $("results").textContent="Showing "+d.groups.length+" of "+d.incidents+" potential incidents · "+d.matching+" individual reports";
+  const openGroups=new Set(Array.from($("events").querySelectorAll("details[open]")).map(d=>d.dataset.group));
   $("events").replaceChildren();
-  if(!d.events.length)empty($("events"),7,"No matching reports. Add approved sources, run a scan, or change your filters.");
-  for(const e of d.events){const row=document.createElement("tr");const date=cell(row,fmt(e.seen));if(e.published)note(date,"Published "+fmt(e.published));cell(row,e.categories);cell(row,e.regions);cell(row,e.sectors);const src=cell(row,e.source);note(src,platform[e.kind]||e.kind);const pr=cell(row,"");badge(pr,e.priority);note(pr,e.basis+(e.demo?" · SYNTHETIC":""));sourceLink(cell(row,""),e);$("events").append(row);}
+  if(!d.groups.length)empty($("events"),7,"No matching reports. Add approved sources, run a scan, or change your filters.");
+  for(const g of d.groups){
+    const members=g.members,e=members[0],row=document.createElement("tr"),values=k=>[...new Set(members.flatMap(v=>v[k].split(", ")))].join(", ");
+    const date=cell(row,fmt(g.seen));if(e.published)note(date,"Published "+fmt(e.published));
+    cell(row,values("categories"));cell(row,values("regions"));cell(row,values("sectors"));
+    const src=cell(row,g.platforms.map(k=>platform[k]||k).join(", "));note(src,members.length+" report"+(members.length===1?"":"s"));
+    const pr=cell(row,"");badge(pr,g.priority);note(pr,g.correlated?"Possible cross-platform match":e.basis+(e.demo?" · SYNTHETIC":""));
+    const dest=cell(row,"");dest.className="evidence";
+    const details=document.createElement("details"),summary=document.createElement("summary");details.dataset.group=g.id;details.open=openGroups.has(g.id);summary.textContent="View "+members.length+" reference"+(members.length===1?"":"s");details.append(summary);
+    for(const m of members){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));sourceLink(item,m);details.append(item);}
+    dest.append(details);$("events").append(row);
+  }
+  const tg=d.telegram_live;$("tg-status").textContent=tg.status;$("tg-status").className="pill "+(tg.active?"ok":"pending");
+  $("tg-counts").textContent=tg.channels+" channels · "+tg.received+" live posts · "+tg.added+" new matches";
+  $("tg-start").disabled=tg.active;$("tg-stop").disabled=!tg.active;
+  $("schedule-status").textContent=d.state.interval?"Every "+d.state.interval+" sec":"Stopped";
+  $("schedule-status").className="pill "+(d.state.interval?"ok":"pending");$("schedule-start").disabled=!!d.state.interval;$("schedule-stop").disabled=!d.state.interval;
   $("health").replaceChildren();
   if(!d.health.length)empty($("health"),5,"No approved sources configured.");
   for(const h of d.health){const row=document.createElement("tr");cell(row,h.source);cell(row,platform[h.kind]||h.kind);badge(cell(row,""),h.status);cell(row,fmt(h.checked));cell(row,h.detail);$("health").append(row);}
@@ -71,3 +87,16 @@ $("telegram-login").addEventListener("click",async()=>{
 loadSettings();
 
 refresh();setInterval(refresh,5000);
+
+const threatCats=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
+const threatBoxes={};
+for(const cat of threatCats){const label=document.createElement("label");label.className="field";label.textContent=cat+" phrases (one per line)";const t=document.createElement("textarea");t.rows=2;label.append(t);$("threat-keywords").append(label);threatBoxes[cat]=t;}
+let revision="";
+const lines=value=>value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+function configFill(data){revision=data.revision;$("source-text").value=data.sources;$("region-keywords").value=data.rules.regions.join("\n");$("org-keywords").value=data.rules.organizations.map(a=>a.join(" | ")).join("\n");for(const cat of threatCats)threatBoxes[cat].value=(data.rules.threats[cat]||[]).join("\n");$("save-config").disabled=false;}
+async function localPost(path,payload){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Watch-Action":"scan"},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d;}
+async function configLoad(){try{const r=await fetch("/api/configuration");if(!r.ok)throw Error("Cannot load saved configuration");configFill(await r.json());$("config-message").textContent="Loaded local configuration.";}catch(e){$("config-message").textContent=e.message;}}
+$("load-config").addEventListener("click",configLoad);
+$("config-form").addEventListener("submit",async e=>{e.preventDefault();$("save-config").disabled=true;try{const rules={regions:lines($("region-keywords").value),threats:Object.fromEntries(threatCats.map(c=>[c,lines(threatBoxes[c].value)])),organizations:lines($("org-keywords").value).map(l=>l.split("|").map(v=>v.trim()).filter(Boolean))};const d=await localPost("/api/configuration",{revision,sources:$("source-text").value,rules});configFill(d);$("config-message").textContent="Saved locally. Rules apply to future scans; live channel list refreshes within the next catch-up cycle.";refresh();}catch(e){$("config-message").textContent=e.message;}finally{$("save-config").disabled=false;}});
+for(const [id,action] of [["tg-start","telegram-start"],["tg-stop","telegram-stop"],["schedule-start","schedule-start"],["schedule-stop","schedule-stop"]])$(id).addEventListener("click",async()=>{try{const d=await localPost("/api/monitor",{action,interval:Number($("schedule-interval").value)});$("monitor-message").textContent=d.status;refresh();}catch(e){$("monitor-message").textContent=e.message;}});
+configLoad();

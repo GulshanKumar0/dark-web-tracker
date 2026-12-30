@@ -6,7 +6,7 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 ## Windows executable
 
-Download the Windows build from the repository's [Releases page](https://github.com/GulshanKumar0/dark-web-tracker/releases). Open `IndiaCyberWatch.exe` to start the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Edit sources** to edit an ignored local copy. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+Download the Windows build from the repository's [Releases page](https://github.com/GulshanKumar0/dark-web-tracker/releases). Open `IndiaCyberWatch.exe` to start the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
 
 The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
 
@@ -15,7 +15,7 @@ The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-on
 1. Install Python 3.10+ from https://www.python.org/downloads/ and make sure the Python launcher is enabled.
 2. Download or clone the repository, then open its folder.
 3. Double-click **start_windows.bat**. It creates a virtual environment, installs the dependencies and opens the local dashboard at http://127.0.0.1:8765.
-4. The initial scan happens automatically. Click **Scan now** to request another scan.
+4. The initial scan happens automatically. Click **Run** to request another scan.
 
 Alternatively, in PowerShell:
 
@@ -43,6 +43,14 @@ TYPE | LABEL | ADDRESS | SCOPE
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## New in v1.2
+
+- **Telegram live:** after saving API settings, signing in and adding authorized public reporting channels, click **Start Telegram live**. The client receives live new-message events for channels your account is subscribed to; it does not join channels or fetch media. A bounded catch-up (up to 200 posts per source per cycle) runs about every 30 seconds, subject to network/API limits. Channels not subscribed to are only checked by authorized public-history catch-up. Stop live monitoring before a new login. Source changes take effect during the next catch-up cycle; new-event processing also checks the current source list.
+- **Incremental feed checks:** click **Start schedule** and choose an interval. RSS/Atom requests reuse ETag and Last-Modified validators if offered, and HTTP 304 avoids reprocessing. Per-source hashed entry IDs and content/rule fingerprints persist in SQLite even for nonmatches; changed or new entries are reclassified. No HTML crawling, discovery or downloads. Feed history is limited to entries the provider exposes. SOCRadar scheduled calls still require explicit opt-in because credits may be charged.
+- **Sources & keywords:** edit the source text and add literal India phrases, per-category phrases, and authorized organization watchlist aliases (one organization per line, aliases separated by |). Built-in rules remain active. Save writes ignored sources.local.txt and keywords.local.json. Use keywords.example.json as a blank template. Changes apply on subsequent checks; existing historical records remain. To revise historical classifications, review/reimport or rescan only still-available entries. Avoid broad aliases like “bank”.
+- **Cross-platform correlation:** reports with one common exact organization fingerprint, the same primary threat category and publication dates within a three-day anchored window are grouped if multiple platforms occur in the cluster. Provider metadata supplies an explicit organization name when present; reporting text is matched against your watchlist aliases. The application stores organization fingerprints, not raw incoming organization names or messages. If no unambiguous name/date exists, the report stays separate. This conservative rule can miss matching reports or group separate incidents; all groups are potential reporting matches, not verified incidents. Expand evidence to see individual authorized report references. The grouping is recalculated on the current filtered results; legacy records without matching metadata remain individual rows. CSV exports keep each source row and an incident_id column, and the website groups imported rows by that ID.
+- **Monitoring is local:** keep the EXE running and Tor running for onion feeds. GitHub Pages is a report viewer and download portal only. Offline mode disables background monitoring. Stopping a schedule allows an in-progress scan to finish.
 
 ## API settings — local dashboard
 
@@ -83,7 +91,7 @@ Run a separately installed and appropriately configured local Tor service with a
 - Ransomware, data breach, financial fraud, malware and broader cyber-threat categories
 - Sector labels and rule-based priority, not severity predictions
 - SQLite storage and duplicate suppression by source/entry ID
-- Default 15-minute polling; scan-now button; source status and error visibility
+- Configurable polling; Run button; source status and error visibility
 - Category/platform counters, search and time filters (detection time), filtered CSV export
 - Latest 1,000 rows in dashboard; CSV/metrics limited to latest 10,000 matching rows
 - Direct Telegram public-post references and same-origin RSS item references when available; onion report URLs copied without opening them
