@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Review India Cyber Watch reports privately in your browser.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>India Cyber Watch | Report viewer</title><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Threat intelligence report viewer</p></div></div><div class="top-right"><a class="secondary" href="https://github.com/GulshanKumar0/dark-web-tracker">Source code</a></div></header>
+<main>
+<section class="intro"><div><h2>Threat overview</h2><p id="last">No report loaded</p></div><div class="online">Browser-only viewer</div></section>
+<div class="viewer-banner">
+<div><strong>Import your monitoring results</strong><p>Run the Python monitor locally and export CSV. Import that file here to review the results. Data stays in this browser session; this website does not connect to Telegram or Tor or run automatic scans.</p><p id="file-name" class="file-name"></p><p id="import-error" class="import-error" role="alert"></p></div>
+<div class="file-chooser"><input id="file" type="file" accept=".csv,text/csv"><label for="file" class="secondary">Import CSV</label><button id="demo">Load demo</button><button id="clear" class="secondary">Clear reports</button></div>
+</div>
+<section class="metrics" aria-label="Threat metrics">
+<div class="metric"><p>Matching reports</p><strong id="total">0</strong><small>Within selected period</small></div>
+<div class="metric high"><p>High priority</p><strong id="high">0</strong><small>Data breaches &amp; ransomware</small></div>
+<div class="metric"><p>Detected sources</p><strong id="sources">0</strong><small>Unique reporting sources</small></div>
+<div class="metric"><p>Loaded reports</p><strong id="loaded">0</strong><small>All imported rows</small></div>
+</section>
+<section class="analyses"><article class="panel"><h3>Threat categories</h3><p class="muted">Reports may match more than one category.</p><div id="categories" class="bars"></div></article><article class="panel"><h3>Platform breakdown</h3><p class="muted">Matching reports by collection method.</p><div id="platforms" class="bars"></div></article></section>
+<section class="panel report"><div class="section-title"><div><h3>Intelligence reports</h3><p class="muted">Keyword-based leads, not verified incidents.</p></div></div>
+<div class="filters"><label>Search<input id="q" placeholder="Region, sector or source"></label><label>Threat category<select id="category"><option value="">All categories</option><option>Ransomware</option><option>Data breach</option><option>Financial fraud</option><option>Malware</option><option>Cyber threat</option></select></label><label>Platform<select id="kind"><option value="">All platforms</option><option value="rss">Public RSS</option><option value="telegram">Telegram</option><option value="onion-rss">Onion reporting feed</option><option value="demo">Demo</option></select></label><label>Period<select id="days"><option value="0" selected>All imported dates</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label></div>
+<p class="muted" id="results"></p><div class="table-wrap"><table><thead><tr><th>Detected (IST)</th><th>Threat</th><th>Region</th><th>Sector</th><th>Source</th><th>Priority</th><th>Reference</th></tr></thead><tbody id="events"></tbody></table></div></section>
+<section class="panel"><h3>Monitor setup</h3><p>Download the Python application and edit your authorized reporting sources locally. Follow the setup guide to enable Telegram and Tor connectors.</p><div class="toolbar"><a class="secondary" href="https://github.com/GulshanKumar0/dark-web-tracker/archive/refs/heads/main.zip">Download Windows project</a><a class="secondary" href="https://github.com/GulshanKumar0/dark-web-tracker/blob/main/sources.txt">Sources template</a><a class="secondary" href="https://github.com/GulshanKumar0/dark-web-tracker/blob/main/README.md">Setup guide</a></div><p class="small-note">Never publish API credentials, your private source configuration, raw messages, or collected reports to GitHub.</p></section>
+<footer>Use only authorized public reporting sources. Verify reports before escalation.</footer>
+</main><script src="./viewer.js"></script></body></html>
