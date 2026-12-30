@@ -1,0 +1,19 @@
+# India Cyber Watch — approved, public threat-reporting sources
+# One source per line: TYPE | LABEL | ADDRESS | SCOPE
+# SCOPE: global (requires an India keyword) or india (India-focused reporting).
+# Keep credentials out of this file. Do not add stolen-data markets, download links,
+# private chats, or sources you are not authorized to monitor.
+#
+# Public RSS/Atom reporting sources:
+rss | BleepingComputer | https://www.bleepingcomputer.com/feed/ | global
+# rss | The Hacker News | https://feeds.feedburner.com/TheHackersNews | global
+#
+# Telegram: use the public username or t.me public channel/group URL; not invite links.
+# telegram | Approved India security news channel | @YOUR_CHANNEL | india
+# telegram | Approved public reporting group | https://t.me/YOUR_GROUP | global
+#
+# Tor: an approved public text-only RSS/Atom endpoint, not a generic forum crawler.
+# Replace the placeholder with a real v3 onion RSS/Atom URL you are allowed to read.
+# onion-rss | Approved onion reporting feed | http://YOUR_V3_ONION.onion/feed.xml | global
+#
+# Changes are loaded at the start of each scan. Restart not required.
