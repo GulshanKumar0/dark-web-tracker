@@ -70,7 +70,7 @@ def check(base_url: str):
                 viewer.on("pageerror", lambda error: errors.append(str(error)))
                 viewer.goto(f"http://127.0.0.1:{server.server_port}/")
                 expect(viewer.locator(".top-right a")).to_have_count(1)
-                expect(viewer.locator(".top-right a")).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.7.0/IndiaCyberWatch.7z")
+                expect(viewer.locator(".top-right a")).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.7.1/IndiaCyberWatch.exe")
                 assert viewer.get_by_text("Download full source code",exact=True).count()==0
                 viewer.locator("#category").select_option("Exam paper leak")
                 viewer.locator("#category").select_option("")
