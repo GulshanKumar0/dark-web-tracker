@@ -22,13 +22,13 @@ function parseCsv(input){
   if(!rows.length)throw Error("CSV file is empty.");
   const header=rows.shift().map(v=>v.trim());
   if(required.some(k=>!header.includes(k)))throw Error("Use the CSV exported by India Cyber Watch.");
-  return rows.slice(0,10000).filter(r=>r.length===header.length).map(r=>Object.fromEntries(header.map((k,i)=>[k,r[i]]))).map(r=>Object.fromEntries([...required,"incident_id"].map(k=>[k,(r[k]||"").slice(0,1000)])));
+  return rows.slice(0,10000).filter(r=>r.length===header.length).map(r=>Object.fromEntries(header.map((k,i)=>[k,r[i]]))).map(r=>Object.fromEntries([...required,"incident_id","victim","actor","research_url","research_label"].map(k=>[k,(r[k]||"").slice(0,1000)])));
 }
 const fmt=value=>{if(!value)return "—";const d=new Date(value);return Number.isNaN(d.getTime())?"—":d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"});};
 function cell(row,text){const td=document.createElement("td");td.textContent=text;row.append(td);return td;}
 function badge(td,text){const el=document.createElement("span");el.className="pill "+(text==="High"?"high":"review");el.textContent=text;td.append(el);}
 function note(td,text){const el=document.createElement("span");el.className="note";el.textContent=text;td.append(el);}
-function empty(parent,txt){const row=document.createElement("tr");const td=cell(row,txt);td.colSpan=7;td.className="empty";parent.append(row);}
+function empty(parent,txt){const row=document.createElement("tr");const td=cell(row,txt);td.colSpan=10;td.className="empty";parent.append(row);}
 function bars(id,counts,labels={}){const el=$(id);el.replaceChildren();const max=Math.max(1,...Object.values(counts));for(const [key,count] of Object.entries(counts)){const row=document.createElement("div");row.className="barline";const label=document.createElement("span");label.textContent=labels[key]||key;const track=document.createElement("div");track.className="bar-track";const fill=document.createElement("div");fill.className="bar-fill";fill.style.width=(count/max*100)+"%";track.append(fill);const n=document.createElement("span");n.className="num";n.textContent=count;row.append(label,track,n);el.append(row);}}
 function reference(td,e){
   if(!e.link){td.textContent="Unavailable";return;}
@@ -44,9 +44,22 @@ function reference(td,e){
   if(!["telegram","rss","ransomware-live","socradar"].includes(e.kind)){td.textContent="Unavailable";return;}
   const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=["ransomware-live","socradar"].includes(e.kind)?"Provider overview":"Open report";td.append(a);
 }
+function names(members,k){return [...new Set(members.map(m=>m[k]).filter(Boolean))].join(" · ")||"Not provided";}
+function defensiveResearch(td,members){
+  const seen=new Set();
+  for(const m of members){
+    if(!m.research_url||!m.actor)continue;
+    let url;try{url=new URL(m.research_url);}catch{continue;}
+    if(url.protocol!=="https:"||url.hostname!=="attack.mitre.org"||url.username||url.password||url.search||url.hash||!/^\/(?:groups\/(?:G\d{4}\/)?|software\/S\d{4}\/)$/.test(url.pathname)||seen.has(url.href))continue;
+    seen.add(url.href);
+    const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=(url.pathname==="/groups/"?"MITRE directory":url.pathname.startsWith("/groups/")?"MITRE group profile":"MITRE malware profile")+" · "+m.actor;
+    const item=document.createElement("div");item.className="research-link";item.append(a);td.append(item);
+  }
+  if(!seen.size)td.textContent="Not available";
+}
 function render(){
   const q=$("q").value.trim().toLowerCase(),category=$("category").value,kind=$("kind").value,days=Number($("days").value);
-  const matches=entries.filter(e=>(!q||[e.source,e.categories,e.regions,e.sectors].join(" ").toLowerCase().includes(q))&&(!category||e.categories.split(", ").includes(category))&&(!kind||e.kind===kind)&&(!days||new Date(e.seen).getTime()>=Date.now()-days*86400000));
+  const matches=entries.filter(e=>(!q||[e.source,e.categories,e.regions,e.sectors,e.victim,e.actor].join(" ").toLowerCase().includes(q))&&(!category||e.categories.split(", ").includes(category))&&(!kind||e.kind===kind)&&(!days||new Date(e.seen).getTime()>=Date.now()-days*86400000));
   const byId=new Map();matches.forEach((e,i)=>{const id=/^[a-f0-9]{64}$/.test(e.incident_id||"")?e.incident_id:"row-"+i;const key=id+"-"+e.demo;if(!byId.has(key))byId.set(key,[]);byId.get(key).push(e);});const groups=[...byId.values()];
   $("total").textContent=groups.length;$("incident-detail").textContent=matches.length+" reports · "+groups.filter(g=>new Set(g.map(e=>e.kind)).size>1).length+" cross-platform candidates";$("high").textContent=matches.filter(e=>e.priority==="High").length;$("sources").textContent=new Set(matches.map(e=>e.source)).size;$("loaded").textContent=entries.length;
   bars("categories",Object.fromEntries(categories.map(c=>[c,matches.filter(e=>e.categories.split(", ").includes(c)).length])));bars("platforms",Object.fromEntries(Object.keys(platform).map(k=>[k,matches.filter(e=>e.kind===k).length])),platform);
@@ -54,9 +67,9 @@ function render(){
   $("events").replaceChildren();if(!groups.length)empty($("events"),"No matching reports. Import a CSV or load labeled demo data.");
   for(const group of groups.slice(0,1000)){
     const e=group[0],row=document.createElement("tr"),vals=k=>[...new Set(group.flatMap(v=>v[k].split(", ")))].join(", "),kinds=[...new Set(group.map(v=>v.kind))];
-    const date=cell(row,fmt(e.seen));if(e.published)note(date,"Published "+fmt(e.published));cell(row,vals("categories"));cell(row,vals("regions"));cell(row,vals("sectors"));const src=cell(row,kinds.map(k=>platform[k]||k).join(", "));note(src,group.length+" report"+(group.length===1?"":"s"));
+    const date=cell(row,fmt(e.seen));if(e.published)note(date,"Published "+fmt(e.published));cell(row,vals("categories"));cell(row,names(group,"victim"));cell(row,names(group,"actor"));defensiveResearch(cell(row,""),group);cell(row,vals("regions"));cell(row,vals("sectors"));const src=cell(row,kinds.map(k=>platform[k]||k).join(", "));note(src,group.length+" report"+(group.length===1?"":"s"));
     const pr=cell(row,"");badge(pr,group.some(m=>m.priority==="High")?"High":"Review");note(pr,kinds.length>1?"Possible cross-platform match":e.basis+(e.demo==="1"?" · SYNTHETIC":""));const td=cell(row,"");td.className="evidence";const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="View "+group.length+" reference"+(group.length===1?"":"s");details.append(summary);
-    for(const m of group){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));reference(item,m);details.append(item);}td.append(details);$("events").append(row);
+    for(const m of group){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));if(m.victim)note(item,"Reported victim: "+m.victim);if(m.actor)note(item,"Claimed group: "+m.actor);reference(item,m);details.append(item);}td.append(details);$("events").append(row);
   }
 }
 $("file").addEventListener("change",async()=>{
@@ -66,7 +79,7 @@ $("file").addEventListener("change",async()=>{
   $("file").value="";
 });
 $("demo").addEventListener("click",()=>{
-  const now=new Date().toISOString();entries=[["Ransomware","Assam","Government","High"],["Financial fraud","India","Finance","Review"],["Data breach","Delhi NCR","Education","High"],["Malware","Maharashtra","Healthcare","Review"],["Cyber threat","India","Critical infrastructure","Review"]].map(([categories,regions,sectors,priority])=>({source:"Synthetic example",kind:"demo",published:now,seen:now,categories,regions,sectors,priority,basis:"Demonstration only",link:"",demo:"1"}));$("last").textContent="Synthetic demo — not real threat reports";$("file-name").textContent="";$("import-error").textContent="";render();
+  const now=new Date().toISOString();entries=[["Ransomware","Assam","Government","High"],["Financial fraud","India","Finance","Review"],["Data breach","Delhi NCR","Education","High"],["Malware","Maharashtra","Healthcare","Review"],["Cyber threat","India","Critical infrastructure","Review"]].map(([categories,regions,sectors,priority])=>({source:"Synthetic example",kind:"demo",published:now,seen:now,categories,regions,sectors,priority,basis:"Demonstration only",link:"",demo:"1",victim:categories==="Ransomware"?"Synthetic Example Ltd":"",actor:categories==="Ransomware"?"Synthetic group":""}));$("last").textContent="Synthetic demo — not real threat reports";$("file-name").textContent="";$("import-error").textContent="";render();
 });
 $("clear").addEventListener("click",()=>{entries=[];$("last").textContent="No report loaded";$("file-name").textContent="";$("import-error").textContent="";render();});
 for(const id of ["q","category","kind","days"])$(id).addEventListener(id==="q"?"input":"change",render);

@@ -87,14 +87,14 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(request.call_count,1)
 
     def test_ransomware_india_and_sanitized(self):
-        payload={"victims":[{"id":"mock1","country":"IN","activity":"Finance","discovered":"2026-12-30","victim":"Example organization","post_url":"https://unsafe.example/dump.zip","infostealer":"not-stored"},{"id":"mock2","country":"US","activity":"Banking"}]}
+        payload={"victims":[{"id":"mock1","country":"IN","activity":"Finance","discovered":"2026-12-30","victim":"Example organization","group":"Akira","post_url":"https://unsafe.example/dump.zip","infostealer":"not-stored"},{"id":"mock2","country":"US","activity":"Banking"}]}
         rows=app.ransomware_rows(payload)
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0][2],app.PRO_REPORTS)
         self.assertIn("ransomware",rows[0][1])
         self.assertNotIn("unsafe.example",str(rows))
         self.assertNotIn("not-stored",str(rows))
-        self.assertNotIn("Example organization",str(rows))
+        self.assertEqual(rows[0][5],{"victim":"Example organization","actor":"Akira"})
         with patch.object(app,"http_json",return_value=payload) as request:
             app.fetch_ransomware({"RANSOMWARE_LIVE_API_KEY":"fake"})
             self.assertTrue(1<=request.call_count<=3)
@@ -211,6 +211,41 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(app.TG_STATE["received"],1)
             self.assertEqual(app.TG_STATE["added"],1)
             self.assertEqual(len(app.query_events({})),1)
+
+    def test_v13_attribution_refresh_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(app,"BASE",Path(tmp)),patch.object(app,"DATA",Path(tmp)),patch.object(app,"DB",Path(tmp)/"test.sqlite"):
+            src=app.Source("ransomware-live","Ransomware.live","api","global")
+            rules={"regions":[],"threats":{},"organizations":[]}
+            stamp=app.now()
+            payload={"victims":[{"id":"synthetic1","victim":"Example Finance Ltd","group":"Akira","country":"IN","activity":"Finance","discovered":stamp,"post_url":"https://unsafe.example/leak.zip","attacker_url":"http://invalid.onion/","description":"Do not save raw notes"}]}
+            newrow=app.ransomware_rows(payload)[0]
+            with app.connect() as c:
+                self.assertEqual(app.process_rows(c,src,[newrow[:5]],rules),(1,1))
+                first_seen=c.execute("SELECT seen FROM events").fetchone()[0]
+                self.assertEqual(c.execute("SELECT COUNT(*) FROM attribution").fetchone()[0],0)
+                self.assertEqual(app.process_rows(c,src,[newrow],rules),(0,1))
+                self.assertEqual(app.process_rows(c,src,[newrow],rules),(0,0))
+                self.assertEqual(c.execute("SELECT COUNT(*) FROM events").fetchone()[0],1)
+                self.assertEqual(c.execute("SELECT seen FROM events").fetchone()[0],first_seen)
+            row=app.query_events({"q":["example finance"]})[0]
+            self.assertEqual(row["victim"],"Example Finance Ltd")
+            self.assertEqual(row["actor"],"Akira")
+            self.assertEqual(row["research_url"],"https://attack.mitre.org/groups/G1024/")
+            self.assertEqual(len(app.query_events({"q":["akira"]})),1)
+            self.assertNotIn("unsafe.example",str(row))
+            self.assertNotIn("invalid.onion",str(row))
+            self.assertNotIn("raw notes",str(row))
+
+    def test_attribution_safety_and_socradar(self):
+        for label in ("victim@example.com", "http://invalid.onion","bad\nlabel","123456789012","<script>"):
+            self.assertEqual(app.safe_name(label),"")
+        self.assertEqual(app.safe_name("Example & Co. Ltd"),"Example & Co. Ltd")
+        self.assertEqual(app.research_reference("Black Basta")[0],"https://attack.mitre.org/software/S1070/")
+        self.assertEqual(app.research_reference("Unknown sample")[0],"https://attack.mitre.org/groups/")
+        self.assertEqual(app.research_reference(""),("",""))
+        rows=app.socradar_rows({"data":[{"id":"demo","country":"IN","victim":{"name":"Example Co."},"threat_actor":"Play","sector":"Finance","post_url":"https://invalid.example/download.zip"}]},"https://api.socradar.io/v2/feeds/ransomware-intelligence?limit=50")
+        self.assertEqual(rows[0][5],{"victim":"Example Co.","actor":"Play"})
+        self.assertNotIn("invalid.example",str(rows))
 
     def test_csv(self):
         self.assertEqual(app.csv_value("=1+2"), "'=1+2")

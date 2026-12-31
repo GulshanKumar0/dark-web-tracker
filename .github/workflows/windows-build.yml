@@ -52,6 +52,9 @@ jobs:
             if ($html.StatusCode -ne 200 -or $html.Content -notmatch 'id="scan">Run</button>') {
               throw 'Run button was not found'
             }
+            if ($html.Content -notmatch 'Reported victim' -or $html.Content -notmatch 'Claimed group' -or $html.Content -notmatch 'Defensive research' -or ($result.events | Where-Object { $_.victim -eq 'Synthetic Example Ltd' }).Count -ne 1) { throw 'Attribution columns unavailable' }
+            $csv = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8789/export.csv?demo=1'
+            if ($csv.Content -notmatch 'victim,actor,research_url,research_label,incident_id') { throw 'Attribution CSV columns unavailable' }
             $settings = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings'
             if ($null -eq $settings.configured -or $settings.configured.RANSOMWARE_LIVE_API_KEY -or $html.Content -notmatch 'id="api-settings"') {
               throw 'Packaged API settings screen was not available'
@@ -88,10 +91,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.2.0'
+          $tag = 'windows-v1.3.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.2 for Windows' --notes 'Adds Telegram live mode, incremental reporting-feed checks, local source and keyword settings, possible incident correlation, and source ZIP. Tested with synthetic responses; live account access requires your own settings.' 
+            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.3 for Windows' --notes 'Adds reported victim organization and claimed group display labels, defensive MITRE ATT&CK references, name search and expanded CSV export. Existing local settings and database are preserved. Tested with synthetic responses; live account access requires your own settings.' 
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           }
           gh release upload $tag dist/IndiaCyberWatch.exe --clobber

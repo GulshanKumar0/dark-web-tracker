@@ -2,7 +2,7 @@
 
 A local, browser-based Python threat-intelligence dashboard for authorized public reporting and licensed Ransomware.live / SOCRadar metadata feeds. It identifies potential Indian cyber threats from public RSS/Atom reporting, explicitly configured public Telegram reporting channels/groups, and approved public onion RSS/Atom feeds through a locally running Tor SOCKS proxy.
 
-**Reports are keyword matches, not verified attacks.** No credentials, stolen records, attachment contents, user identifiers, or raw forum messages are stored. Source URLs are report references, not download links. Never use the project to obtain leaked data or monitor private chats.
+**Reports are keyword matches, not verified attacks.** Collected report rows do not store credentials, stolen records, attachment contents, user identifiers or raw forum messages. API credentials are stored separately in the local .env file. Source URLs are report references, not download links. Never use the project to obtain leaked data or monitor private chats.
 
 ## Windows executable
 
@@ -44,12 +44,23 @@ TYPE | LABEL | ADDRESS | SCOPE
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
 
+## Upgrade to v1.3 (attribution)
+
+1. Close the old browser dashboard and stop the running IndiaCyberWatch.exe console (Ctrl+C).
+2. Download the new EXE from Releases and open it. No Python installation is needed. Existing writable settings live under the same Windows user's %LOCALAPPDATA%\IndiaCyberWatch directory regardless of the EXE location.
+3. Open API Settings and confirm Ransomware.live is enabled and its key is saved. You normally do not need to re-enter any API credentials, reinstall Python packages or sign in to Telegram again.
+4. Click Run, wait for Source Health to show the provider result, and choose Ransomware.live from the platform filter.
+5. The consolidated table includes Reported victim, Claimed group and Defensive research columns. The fields show explicit structured provider labels rather than inferred identities or verified attribution. Search now accepts victim and group names. References are curated MITRE ATT&CK group or related malware profiles for recognized names, with a generic MITRE group directory for other names. This does not fetch attacker-operated pages or store links to extortion or stolen data sites.
+6. The SQLite schema adds an attribution table automatically without deleting previous events. A scan refreshes names on the same IDs for reports still returned by the provider (Ransomware.live latest 30 days). Older rows outside the provider's current response may remain blank. CSV exports include victim, actor, research_url, research_label and incident_id. The browser-only viewer accepts older exports too; never upload exported intelligence publicly.
+
+Live credentials and subscription access remain user-provided; tests use synthetic data. Names and group labels reflect unverified claims from the source and can be missing, wrong or ambiguous. A related malware profile does not establish a particular group's responsibility.
+
 ## New in v1.2
 
 - **Telegram live:** after saving API settings, signing in and adding authorized public reporting channels, click **Start Telegram live**. The client receives live new-message events for channels your account is subscribed to; it does not join channels or fetch media. A bounded catch-up (up to 200 posts per source per cycle) runs about every 30 seconds, subject to network/API limits. Channels not subscribed to are only checked by authorized public-history catch-up. Stop live monitoring before a new login. Source changes take effect during the next catch-up cycle; new-event processing also checks the current source list.
 - **Incremental feed checks:** click **Start schedule** and choose an interval. RSS/Atom requests reuse ETag and Last-Modified validators if offered, and HTTP 304 avoids reprocessing. Per-source hashed entry IDs and content/rule fingerprints persist in SQLite even for nonmatches; changed or new entries are reclassified. No HTML crawling, discovery or downloads. Feed history is limited to entries the provider exposes. SOCRadar scheduled calls still require explicit opt-in because credits may be charged.
 - **Sources & keywords:** edit the source text and add literal India phrases, per-category phrases, and authorized organization watchlist aliases (one organization per line, aliases separated by |). Built-in rules remain active. Save writes ignored sources.local.txt and keywords.local.json. Use keywords.example.json as a blank template. Changes apply on subsequent checks; existing historical records remain. To revise historical classifications, review/reimport or rescan only still-available entries. Avoid broad aliases like “bank”.
-- **Cross-platform correlation:** reports with one common exact organization fingerprint, the same primary threat category and publication dates within a three-day anchored window are grouped if multiple platforms occur in the cluster. Provider metadata supplies an explicit organization name when present; reporting text is matched against your watchlist aliases. The application stores organization fingerprints, not raw incoming organization names or messages. If no unambiguous name/date exists, the report stays separate. This conservative rule can miss matching reports or group separate incidents; all groups are potential reporting matches, not verified incidents. Expand evidence to see individual authorized report references. The grouping is recalculated on the current filtered results; legacy records without matching metadata remain individual rows. CSV exports keep each source row and an incident_id column, and the website groups imported rows by that ID.
+- **Cross-platform correlation:** reports with one common exact organization fingerprint, the same primary threat category and publication dates within a three-day anchored window are grouped if multiple platforms occur in the cluster. Provider metadata supplies an explicit organization name when present; reporting text is matched against your watchlist aliases. The application stores organization fingerprints for correlation; v1.3 additionally stores provider-supplied victim organization and claimed group display labels locally. Raw incoming messages are not stored. If no unambiguous name/date exists, the report stays separate. This conservative rule can miss matching reports or group separate incidents; all groups are potential reporting matches, not verified incidents. Expand evidence to see individual authorized report references. The grouping is recalculated on the current filtered results; legacy records without matching metadata remain individual rows. CSV exports keep each source row and an incident_id column, and the website groups imported rows by that ID.
 - **Monitoring is local:** keep the EXE running and Tor running for onion feeds. GitHub Pages is a report viewer and download portal only. Offline mode disables background monitoring. Stopping a schedule allows an in-progress scan to finish.
 
 ## API settings — local dashboard
@@ -58,7 +69,7 @@ Open the EXE or run app.py, then click **API settings**. Enter credentials in th
 
 ### Ransomware.live API PRO
 
-Obtain your API key from https://www.ransomware.live/my and enable the Ransomware.live collector. The program requests victim metadata for India (country IN) for the latest 30 days from the API PRO victims route. It stores category/region/sector tags, a hashed record identifier and a provider overview reference, not leak links, screenshots or raw extortion material. A record is a reported claim, not confirmation of an attack. API documentation: https://api-pro.ransomware.live/docs.
+Obtain your API key from https://www.ransomware.live/my and enable the Ransomware.live collector. The program requests victim metadata for India (country IN) for the latest 30 days from the API PRO victims route. It stores category/region/sector tags, reported victim organization and claimed group labels when present, a hashed record identifier and a provider overview reference, not leak links, screenshots or raw extortion material. A record is a reported claim, not confirmation of an attack. API documentation: https://api-pro.ransomware.live/docs.
 
 ### SOCRadar
 

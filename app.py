@@ -266,6 +266,9 @@ def connect():
     CREATE TABLE IF NOT EXISTS correlation(
       event_key TEXT PRIMARY KEY, org_token TEXT NOT NULL, incident_date TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS attribution(
+      event_key TEXT PRIMARY KEY, victim TEXT NOT NULL, actor TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS health(
       source_key TEXT PRIMARY KEY, source TEXT, kind TEXT, checked TEXT, status TEXT, detail TEXT, cursor INTEGER DEFAULT 0
     );
@@ -487,21 +490,67 @@ def event_id(row, *fallback):
 def report_date(row):
     return iso_date(primitive(row, "discovered", "published", "published_at", "first_seen", "created_at", "date", "attackdate", "attack_date"))
 
+# Public defensive research references only. Never read actor URLs from provider data.
+ACTOR_RESEARCH = {
+    "akira": ("groups/G1024/", "MITRE group profile"),
+    "play": ("groups/G1040/", "MITRE group profile"),
+    "playcrypt": ("software/S1162/", "MITRE malware profile"),
+    "blackbasta": ("software/S1070/", "MITRE malware profile"),
+    "lockbit": ("software/S1202/", "MITRE related malware profile"),
+    "lockbit3": ("software/S1202/", "MITRE malware profile"),
+    "lockbit30": ("software/S1202/", "MITRE malware profile"),
+    "lockbit2": ("software/S1199/", "MITRE malware profile"),
+    "lockbit20": ("software/S1199/", "MITRE malware profile"),
+    "blackcat": ("software/S1068/", "MITRE malware profile"),
+    "alphv": ("software/S1068/", "MITRE malware profile"),
+    "noberus": ("software/S1068/", "MITRE malware profile"),
+    "clop": ("software/S0611/", "MITRE malware profile"),
+    "cl0p": ("software/S0611/", "MITRE malware profile"),
+}
+
+def safe_name(value):
+    # Accept bounded display labels only, not account/contact details, URLs, payloads or claims.
+    if not isinstance(value,str) or len(value)>160 or any(ord(c)<32 for c in value):
+        return ""
+    value = value.strip()
+    if not value or any(x in value.casefold() for x in ("http:", "https:", ".onion", "@", "www.", "://")):
+        return ""
+    if not all(c.isalnum() or c in " .,&'’()-_+!·" for c in value) or re.search(r"\d[\d ()-]{8,}\d",value):
+        return ""
+    return value if any(c.isalpha() for c in value) else ""
+
+def structured_name(row, *fields):
+    for field in fields:
+        val=row.get(field)
+        if isinstance(val,dict):
+            val=val.get("name") or val.get("label")
+        name=safe_name(val)
+        if name:
+            return name
+    return ""
+
+def research_reference(actor):
+    key="".join(c for c in actor.casefold() if c.isalnum())
+    if not key:
+        return "", ""
+    path,label=ACTOR_RESEARCH.get(key,("groups/","MITRE group directory"))
+    return "https://attack.mitre.org/"+path,label
+
 def ransomware_rows(payload):
     rows = []
     for item in json_rows(payload, ("victims", "data", "results"))[:1000]:
         if not india_marker(item):
             continue
         date = report_date(item)
-        name = primitive(item, "victim", "victim_name", "name", "organization")
-        actor = primitive(item, "group", "group_name", "threat_actor")
+        name = structured_name(item, "victim", "victim_name", "organization", "organization_name", "company_name", "name")
+        actor = structured_name(item, "group", "group_name", "threat_actor", "actor", "ransomware_group")
         ident = event_id(item, name, actor, date)
         if not ident:
             continue
         # Do not ingest the post_url, screenshot, infostealer, extortion details or raw files.
         sector = primitive(item, "activity", "sector", "industry", "victim_sector")
         content = "India ransomware " + sector
-        rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules())))
+        rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules()), {"victim":name,"actor":actor}))
     return rows
 
 def fetch_ransomware(settings):
@@ -535,7 +584,9 @@ def socradar_rows(payload, url):
         if not ident:
             continue
         # Provider landing page only, never follow or retain links in raw incident data.
-        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date, org_token(primitive(item,"victim","victim_name","organization","organization_name","company_name"),load_rules())))
+        victim=structured_name(item,"victim","victim_name","organization","organization_name","company_name","target_organization")
+        actor=structured_name(item,"group","group_name","threat_actor","actor","ransomware_group")
+        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date, org_token(victim,load_rules()),{"victim":victim,"actor":actor}))
     return rows
 
 def fetch_socradar(settings):
@@ -657,7 +708,7 @@ def parse_feed(src, blob):
             break
     return rows
 
-def record(c, src, ident, content, link, published, organization="", demo=False, rules=None):
+def record(c, src, ident, content, link, published, organization="", attribution=None, demo=False, rules=None):
     rules=load_rules() if rules is None else rules
     result = classify(content, src.scope, rules)
     if not result:
@@ -677,6 +728,10 @@ def record(c, src, ident, content, link, published, organization="", demo=False,
     if not cur.rowcount:
         c.execute("UPDATE events SET source=?,categories=?,regions=?,sectors=?,priority=?,basis=?,link=?,published=? WHERE key=?",
                   (src.label,", ".join(cats),", ".join(regions),", ".join(sectors),priority,basis,link,published or "",key))
+    if (src.kind in API_SOURCE_KINDS or demo) and isinstance(attribution,dict):
+        victim=safe_name(attribution.get("victim"))
+        actor=safe_name(attribution.get("actor"))
+        c.execute("INSERT OR REPLACE INTO attribution VALUES(?,?,?)",(key,victim,actor))
     return cur.rowcount
 
 def process_rows(c, src, rows, rules):
@@ -1017,7 +1072,7 @@ def seed_demo():
     ]
     with connect() as c:
         for content, ident in examples:
-            record(c, src, ident, content, "", now(), demo=True)
+            record(c, src, ident, content, "", now(), attribution={"victim":"Synthetic Example Ltd", "actor":"Synthetic group"} if ident=="1" else None, demo=True)
 
 def query_events(params):
     include_demo = params.get("demo", ["0"])[0] == "1"
@@ -1034,7 +1089,7 @@ def query_events(params):
     if not include_demo:
         clauses.append("demo=0")
     if q:
-        clauses.append("instr(lower(source || ' ' || categories || ' ' || regions || ' ' || sectors), ?) > 0")
+        clauses.append("instr(lower(source || ' ' || categories || ' ' || regions || ' ' || sectors || ' ' || coalesce(attribution.victim,'') || ' ' || coalesce(attribution.actor,'')), ?) > 0")
         values.append(q)
     if category:
         clauses.append("instr(categories, ?) > 0")
@@ -1043,7 +1098,12 @@ def query_events(params):
         clauses.append("kind = ?")
         values.append(kind)
     with connect() as c:
-        return [dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date FROM events LEFT JOIN correlation ON events.key=correlation.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+    for row in rows:
+        row["research_url"],row["research_label"]=research_reference(row["actor"])
+        if row["demo"]:
+            row["research_url"]=row["research_label"]=""
+    return rows
 
 def dashboard(params):
     events = query_events(params)
@@ -1103,7 +1163,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.path == "/export.csv":
                 out = io.StringIO()
                 writer = csv.writer(out)
-                fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo")
+                fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo","victim","actor","research_url","research_label")
                 writer.writerow((*fields,"incident_id"))
                 for g in groups_for(query_events(params)):
                     for row in g["members"]:

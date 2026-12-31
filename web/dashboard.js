@@ -17,6 +17,19 @@ function sourceLink(td,e){
   if(url.protocol!=="https:"){td.textContent="Unavailable";return;}
   const a=document.createElement("a");a.href=e.link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=["ransomware-live","socradar"].includes(e.kind)?"Provider overview":"Open report";td.append(a);
 }
+function names(members,k){return [...new Set(members.map(m=>m[k]).filter(Boolean))].join(" · ")||"Not provided";}
+function defensiveResearch(td,members){
+  const seen=new Set();
+  for(const m of members){
+    if(!m.research_url||!m.actor)continue;
+    let url;try{url=new URL(m.research_url);}catch{continue;}
+    if(url.protocol!=="https:"||url.hostname!=="attack.mitre.org"||url.username||url.password||url.search||url.hash||!/^\/(?:groups\/(?:G\d{4}\/)?|software\/S\d{4}\/)$/.test(url.pathname)||seen.has(url.href))continue;
+    seen.add(url.href);
+    const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=(url.pathname==="/groups/"?"MITRE directory":url.pathname.startsWith("/groups/")?"MITRE group profile":"MITRE malware profile")+" · "+m.actor;
+    const item=document.createElement("div");item.className="research-link";item.append(a);td.append(item);
+  }
+  if(!seen.size)td.textContent="Not available";
+}
 function render(d){
   $("total").textContent=d.incidents;$("incident-detail").textContent=d.matching+" reports · "+d.correlated+" cross-platform candidates";$("high").textContent=d.high;$("sources").textContent=d.health.length;
   $("healthy").textContent=d.health.filter(s=>s.status==="OK").length+" online · "+d.health.filter(s=>s.status==="Error").length+" errors";
@@ -27,16 +40,16 @@ function render(d){
   $("results").textContent="Showing "+d.groups.length+" of "+d.incidents+" potential incidents · "+d.matching+" individual reports";
   const openGroups=new Set(Array.from($("events").querySelectorAll("details[open]")).map(d=>d.dataset.group));
   $("events").replaceChildren();
-  if(!d.groups.length)empty($("events"),7,"No matching reports. Add approved sources, run a scan, or change your filters.");
+  if(!d.groups.length)empty($("events"),10,"No matching reports. Add approved sources, run a scan, or change your filters.");
   for(const g of d.groups){
     const members=g.members,e=members[0],row=document.createElement("tr"),values=k=>[...new Set(members.flatMap(v=>v[k].split(", ")))].join(", ");
     const date=cell(row,fmt(g.seen));if(e.published)note(date,"Published "+fmt(e.published));
-    cell(row,values("categories"));cell(row,values("regions"));cell(row,values("sectors"));
+    cell(row,values("categories"));cell(row,names(members,"victim"));cell(row,names(members,"actor"));defensiveResearch(cell(row,""),members);cell(row,values("regions"));cell(row,values("sectors"));
     const src=cell(row,g.platforms.map(k=>platform[k]||k).join(", "));note(src,members.length+" report"+(members.length===1?"":"s"));
     const pr=cell(row,"");badge(pr,g.priority);note(pr,g.correlated?"Possible cross-platform match":e.basis+(e.demo?" · SYNTHETIC":""));
     const dest=cell(row,"");dest.className="evidence";
     const details=document.createElement("details"),summary=document.createElement("summary");details.dataset.group=g.id;details.open=openGroups.has(g.id);summary.textContent="View "+members.length+" reference"+(members.length===1?"":"s");details.append(summary);
-    for(const m of members){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));sourceLink(item,m);details.append(item);}
+    for(const m of members){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));if(m.victim)note(item,"Reported victim: "+m.victim);if(m.actor)note(item,"Claimed group: "+m.actor);sourceLink(item,m);details.append(item);}
     dest.append(details);$("events").append(row);
   }
   const tg=d.telegram_live;$("tg-status").textContent=tg.status;$("tg-status").className="pill "+(tg.active?"ok":"pending");

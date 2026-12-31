@@ -9,3 +9,5 @@
 .evidence details{min-width:185px}.evidence summary{cursor:pointer;color:var(--accent);font-weight:600}.evidence-item{padding:6px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.evidence-item:first-of-type{margin-top:8px}.evidence-item .secondary{padding:5px 8px;font-size:12px}
 .top-right{flex-wrap:wrap;justify-content:flex-end}
 @media(max-width:780px){.monitor-grid{grid-template-columns:1fr}.top-right{justify-content:flex-start}}
+
+.research-link{margin:0 0 6px;min-width:130px;overflow-wrap:anywhere}.report th:nth-child(3),.report th:nth-child(4){min-width:135px}.report td:nth-child(3),.report td:nth-child(4){overflow-wrap:anywhere;max-width:230px}
