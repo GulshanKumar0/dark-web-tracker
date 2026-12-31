@@ -5,6 +5,7 @@ import functools
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
+import time
 
 
 def check(base_url: str):
@@ -36,7 +37,10 @@ def check(base_url: str):
                     panel.locator("summary").click()
                     assert panel.get_attribute("open") is None, panel_id
                 local.locator("#source-health summary").click()
-                local.wait_for_function("localStorage.getItem('icw:local:panel:source-health') === '1'")
+                expect(local.locator("#source-health")).to_have_attribute("open", "")
+                # Native details toggle fires asynchronously; let the listener
+                # persist its boolean before testing the next navigation.
+                time.sleep(0.3)
                 local.reload()
                 assert local.locator("#source-health").get_attribute("open") is not None
                 local.locator("#source-health summary").click()
@@ -76,7 +80,7 @@ def check(base_url: str):
 
                 for page in (local, viewer):
                     page.set_viewport_size({"width": 390, "height": 844})
-                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "Page overflow at mobile width"
+                    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "Page overflow at mobile width"
                 viewer.locator("#clear").click()
                 expect(viewer.locator("#loaded")).to_have_text("0")
                 assert not errors, errors
