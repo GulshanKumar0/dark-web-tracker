@@ -18,6 +18,53 @@ function sourceLink(td,e){
   const a=document.createElement("a");a.href=e.link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=["ransomware-live","socradar"].includes(e.kind)?"Provider overview":"Open report";td.append(a);
 }
 function names(members,k){return [...new Set(members.map(m=>m[k]).filter(Boolean))].join(" · ")||"Not provided";}
+function providerReference(m,field){
+  const raw=m[field+"_url"];
+  if(!raw||raw.length>1000||!/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_=/.-]+$/.test(raw)||/\/(?:\.{1,2})(?:\/|$)/.test(raw))return "";
+  let url;try{url=new URL(raw);}catch{return "";}
+  if(url.protocol!=="https:"||url.username||url.password||url.port||url.search||url.hash)return "";
+  let pattern;
+  if(m.kind==="ransomware-live"&&["www.ransomware.live","ransomware.live"].includes(url.hostname))pattern=field==="victim"?/^\/id\/[A-Za-z0-9_-]{4,768}={0,2}\/?$/:/^\/groups?\/[A-Za-z0-9_-]{1,100}\/?$/;
+  else if(m.kind==="socradar"&&["platform.socradar.com","ransomware.socradar.io"].includes(url.hostname))pattern=field==="victim"?/^\/(?:incidents|alerts|reports)\/[A-Za-z0-9_-]{1,160}\/?$/:/^\/(?:groups|threat-actors)\/[A-Za-z0-9_-]{1,100}\/?$/;
+  return pattern&&pattern.test(url.pathname)?url.href:"";
+}
+function providerAnchor(parent,url,label){
+  const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=label;parent.append(a);
+}
+function victimReports(td,members){
+  const unique=new Map();
+  for(const m of members){
+    if(!m.victim)continue;
+    const url=providerReference(m,"victim");
+    const key=m.victim+"|"+m.kind+"|"+url;
+    if(!unique.has(key))unique.set(key,{m,url});
+  }
+  for(const {m,url} of unique.values()){
+    const item=document.createElement("div");item.className="research-link";
+    if(url)providerAnchor(item,url,m.victim);else item.textContent=m.victim;
+    note(item,url?(platform[m.kind]||m.kind)+" report":"Specific report link unavailable");
+    td.append(item);
+  }
+  if(!unique.size)td.textContent="Not provided";
+}
+function groupReports(td,members){
+  const seen=new Set();
+  for(const m of members){
+    if(!m.actor)continue;
+    const url=providerReference(m,"group"),key=m.actor+"|"+url;
+    if(seen.has(key))continue;
+    seen.add(key);
+    const item=document.createElement("div");item.className="research-link";
+    if(url){providerAnchor(item,url,m.actor+" profile");note(item,platform[m.kind]||m.kind);}
+    {
+      const b=document.createElement("button");b.className="secondary group-search";b.textContent="Reports: "+m.actor;
+      b.title="Search reports for this group";b.addEventListener("click",()=>{$("q").value=m.actor;refresh();});item.append(b);
+      if(!url)note(item,"Provider profile unavailable");
+    }
+    td.append(item);
+  }
+  if(!seen.size)td.textContent="Not available";
+}
 function defensiveResearch(td,members){
   const seen=new Set();
   for(const m of members){
@@ -40,11 +87,11 @@ function render(d){
   $("results").textContent="Showing "+d.groups.length+" of "+d.incidents+" potential incidents · "+d.matching+" individual reports";
   const openGroups=new Set(Array.from($("events").querySelectorAll("details[open]")).map(d=>d.dataset.group));
   $("events").replaceChildren();
-  if(!d.groups.length)empty($("events"),10,"No matching reports. Add approved sources, run a scan, or change your filters.");
+  if(!d.groups.length)empty($("events"),11,"No matching reports. Add approved sources, run a scan, or change your filters.");
   for(const g of d.groups){
     const members=g.members,e=members[0],row=document.createElement("tr"),values=k=>[...new Set(members.flatMap(v=>v[k].split(", ")))].join(", ");
     const date=cell(row,fmt(g.seen));if(e.published)note(date,"Published "+fmt(e.published));
-    cell(row,values("categories"));cell(row,names(members,"victim"));cell(row,names(members,"actor"));defensiveResearch(cell(row,""),members);cell(row,values("regions"));cell(row,values("sectors"));
+    cell(row,values("categories"));victimReports(cell(row,""),members);cell(row,names(members,"actor"));groupReports(cell(row,""),members);defensiveResearch(cell(row,""),members);cell(row,values("regions"));cell(row,values("sectors"));
     const src=cell(row,g.platforms.map(k=>platform[k]||k).join(", "));note(src,members.length+" report"+(members.length===1?"":"s"));
     const pr=cell(row,"");badge(pr,g.priority);note(pr,g.correlated?"Possible cross-platform match":e.basis+(e.demo?" · SYNTHETIC":""));
     const dest=cell(row,"");dest.className="evidence";

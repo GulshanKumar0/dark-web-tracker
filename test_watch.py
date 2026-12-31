@@ -94,7 +94,7 @@ class WatchTests(unittest.TestCase):
         self.assertIn("ransomware",rows[0][1])
         self.assertNotIn("unsafe.example",str(rows))
         self.assertNotIn("not-stored",str(rows))
-        self.assertEqual(rows[0][5],{"victim":"Example organization","actor":"Akira"})
+        self.assertEqual(rows[0][5],{"victim":"Example organization","actor":"Akira","victim_url":"","group_url":"https://www.ransomware.live/group/akira"})
         with patch.object(app,"http_json",return_value=payload) as request:
             app.fetch_ransomware({"RANSOMWARE_LIVE_API_KEY":"fake"})
             self.assertTrue(1<=request.call_count<=3)
@@ -244,8 +244,44 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(app.research_reference("Unknown sample")[0],"https://attack.mitre.org/groups/")
         self.assertEqual(app.research_reference(""),("",""))
         rows=app.socradar_rows({"data":[{"id":"demo","country":"IN","victim":{"name":"Example Co."},"threat_actor":"Play","sector":"Finance","post_url":"https://invalid.example/download.zip"}]},"https://api.socradar.io/v2/feeds/ransomware-intelligence?limit=50")
-        self.assertEqual(rows[0][5],{"victim":"Example Co.","actor":"Play"})
+        self.assertEqual(rows[0][5],{"victim":"Example Co.","actor":"Play","victim_url":"","group_url":""})
         self.assertNotIn("invalid.example",str(rows))
+
+    def test_provider_report_references_and_migration(self):
+        import base64
+        ident=base64.urlsafe_b64encode(b"Example Finance Ltd@Akira").decode()
+        stamp=app.now()
+        item={"id":ident,"victim":"Example Finance Ltd","group":"Akira","country":"IN","activity":"Finance","discovered":stamp,"post_url":"https://not-a-provider.example/data","group_url":"http://invalid.onion/"}
+        row=app.ransomware_rows({"victims":[item]})[0]
+        self.assertEqual(row[5]["victim_url"],"https://www.ransomware.live/id/"+ident)
+        self.assertEqual(row[5]["group_url"],"https://www.ransomware.live/group/akira")
+        self.assertEqual(app.ransomware_victim_reference(item,"Different company","Akira"),"")
+        self.assertNotIn("not-a-provider",str(row))
+        self.assertNotIn("invalid.onion",str(row))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(app,"BASE",Path(tmp)),patch.object(app,"DATA",Path(tmp)),patch.object(app,"DB",Path(tmp)/"test.sqlite"):
+            src=app.Source("ransomware-live","Ransomware.live","api","global")
+            rules=app.load_rules()
+            old=(*row[:5],{"victim":row[5]["victim"],"actor":row[5]["actor"]})
+            with app.connect() as c:
+                self.assertEqual(app.process_rows(c,src,[old],rules),(1,1))
+                self.assertEqual(app.process_rows(c,src,[row],rules),(0,1))
+                self.assertEqual(app.process_rows(c,src,[row],rules),(0,0))
+            result=app.query_events({})[0]
+            self.assertEqual(result["victim_url"],row[5]["victim_url"])
+            self.assertEqual(result["group_url"],row[5]["group_url"])
+            self.assertEqual(result["research_url"],"https://attack.mitre.org/groups/G1024/")
+
+    def test_provider_url_allowlist(self):
+        bad=["http://www.ransomware.live/id/abcd","https://ransomware.live.evil.example/id/abcd","https://attacker.invalid/id/abcd","https://www.ransomware.live@evil.example/id/abcd","https://www.ransomware.live:443/id/abcd","https://www.ransomware.live/id/abcd?key=secret","https://www.ransomware.live/id/abcd#anything","https://www.ransomware.live/id/../abcd","https://www.ransomware.live/id/%2Fabcd","https://www.ransomware.live/download/abcd"]
+        for url in bad:
+            self.assertEqual(app.provider_reference(url,"ransomware-live","victim"),"",url)
+        self.assertEqual(app.provider_reference("https://www.ransomware.live/groups","ransomware-live","group"),"")
+        self.assertEqual(app.provider_reference("https://www.ransomware.live/group/example","ransomware-live","group"),"https://www.ransomware.live/group/example")
+        self.assertEqual(app.provider_reference("https://platform.socradar.com/incidents/example","socradar","victim"),"https://platform.socradar.com/incidents/example")
+        self.assertEqual(app.provider_attribution({"post_url":"https://www.ransomware.live/id/abcd"},"ransomware-live","Example","Akira")["victim_url"],"")
+        info=app.provider_attribution({"report_url":"https://platform.socradar.com/incidents/example","group_profile_url":"https://platform.socradar.com/threat-actors/example"},"socradar","Example","Group")
+        self.assertEqual(info["victim_url"],"https://platform.socradar.com/incidents/example")
+        self.assertEqual(info["group_url"],"https://platform.socradar.com/threat-actors/example")
 
     def test_csv(self):
         self.assertEqual(app.csv_value("=1+2"), "'=1+2")

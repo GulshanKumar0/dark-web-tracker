@@ -44,6 +44,15 @@ TYPE | LABEL | ADDRESS | SCOPE
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
 
+## Upgrade to v1.4 (report and group links)
+
+1. Close the old application, then download the new [Windows executable](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.4.0/IndiaCyberWatch.exe) or [source ZIP](https://github.com/GulshanKumar0/dark-web-tracker/archive/refs/tags/windows-v1.4.0.zip).
+2. Start the new executable under the same Windows user. Your existing local .env, source settings, keywords, and SQLite database remain in the same folder; you do not need to enter your keys again if that folder is intact.
+3. Click **Run** to refresh previously collected reports still in your providers' current responses. A new reference table is created automatically. Older reports outside the provider's scan window may have no reference.
+4. **Reported victim** opens a provider-hosted incident report if the response supplies a supported report URL or an identity-matching Ransomware.live record ID. If no reference can be determined, the victim remains visible as text with a clear unavailable label. No direct attacker-hosted URLs or raw leak data are imported.
+5. **Group profile / reports** links to a supported provider group profile when supplied or when Ransomware.live provides a slug-like group identifier. The button always searches the collected reports for that claimed group. The **Defensive research** MITRE column remains separate. Provider link availability depends on the data/entitlement of the API response, and actual destination availability has not been tested against a live account.
+6. New CSV exports include `victim_url` and `group_url`. The GitHub Pages viewer accepts both old and new CSV files, including the group search button. Never publish private intelligence or API credentials.
+
 ## Upgrade to v1.3 (attribution)
 
 1. Close the old browser dashboard and stop the running IndiaCyberWatch.exe console (Ctrl+C).

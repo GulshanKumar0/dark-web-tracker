@@ -2,6 +2,8 @@
 from __future__ import annotations
 import argparse
 import asyncio
+import base64
+import binascii
 import csv
 import datetime as dt
 import hashlib
@@ -268,6 +270,9 @@ def connect():
     );
     CREATE TABLE IF NOT EXISTS attribution(
       event_key TEXT PRIMARY KEY, victim TEXT NOT NULL, actor TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS provider_refs(
+      event_key TEXT PRIMARY KEY, victim_url TEXT NOT NULL, group_url TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS health(
       source_key TEXT PRIMARY KEY, source TEXT, kind TEXT, checked TEXT, status TEXT, detail TEXT, cursor INTEGER DEFAULT 0
@@ -536,6 +541,58 @@ def research_reference(actor):
     path,label=ACTOR_RESEARCH.get(key,("groups/","MITRE group directory"))
     return "https://attack.mitre.org/"+path,label
 
+def provider_reference(value, kind, field):
+    """Accept only HTTPS provider-hosted report/profile paths, never leak-site links."""
+    if not isinstance(value,str) or len(value)>1000 or any(ord(c)<33 or ord(c)>126 for c in value):
+        return ""
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_=/.-]+",value):
+        return ""
+    try:
+        url=urlsplit(value)
+    except ValueError:
+        return ""
+    if url.netloc != url.hostname or url.query or url.fragment or any(part in (".","..") for part in url.path.split("/")):
+        return ""
+    if kind=="ransomware-live" and url.hostname in ("www.ransomware.live","ransomware.live"):
+        pattern=r"/id/[A-Za-z0-9_-]{4,768}={0,2}/?" if field=="victim" else r"/groups?/[A-Za-z0-9_-]{1,100}/?"
+    elif kind=="socradar" and url.hostname in ("platform.socradar.com","ransomware.socradar.io"):
+        pattern=r"/(?:incidents|alerts|reports)/[A-Za-z0-9_-]{1,160}/?" if field=="victim" else r"/(?:groups|threat-actors)/[A-Za-z0-9_-]{1,100}/?"
+    else:
+        return ""
+    return value if re.fullmatch(pattern,url.path) else ""
+
+def ransomware_victim_reference(item,victim,actor):
+    # The public reporting permalink uses the API record's base64 victim@group ID.
+    # Verify its decoded identity before building the reference; arbitrary IDs are not links.
+    ident=item.get("id")
+    if not victim or not actor or not isinstance(ident,str) or not re.fullmatch(r"[A-Za-z0-9_-]{4,768}={0,2}",ident):
+        return ""
+    try:
+        decoded=base64.b64decode(ident+"="*((-len(ident))%4),altchars=b"-_",validate=True).decode("utf-8")
+    except (ValueError,binascii.Error,UnicodeDecodeError):
+        return ""
+    if decoded.casefold()!=(victim+"@"+actor).casefold():
+        return ""
+    return provider_reference(PRO_REPORTS+"id/"+ident,"ransomware-live","victim")
+
+def provider_attribution(item,kind,victim,actor):
+    def first(field,keys):
+        for key in keys:
+            result=provider_reference(item.get(key),kind,field)
+            if result:
+                return result
+        return ""
+    victim_url=first("victim",("victim_report_url","provider_report_url","report_url","reference_url","source_url")) if victim else ""
+    if kind=="ransomware-live" and not victim_url:
+        victim_url=ransomware_victim_reference(item,victim,actor)
+    group_url=first("group",("group_profile_url","group_report_url","provider_group_url","group_url")) if actor else ""
+    # Public group profiles use /group/<provider group identifier>. Use only the
+    # provider's own exact slug-like group field, not guessed aliases or name rewrites.
+    raw_group=item.get("group")
+    if kind=="ransomware-live" and not group_url and isinstance(raw_group,str) and raw_group==actor and re.fullmatch(r"[A-Za-z0-9_-]{1,100}",raw_group):
+        group_url=provider_reference(PRO_REPORTS+"group/"+raw_group.lower(),kind,"group")
+    return {"victim":victim,"actor":actor,"victim_url":victim_url,"group_url":group_url}
+
 def ransomware_rows(payload):
     rows = []
     for item in json_rows(payload, ("victims", "data", "results"))[:1000]:
@@ -550,7 +607,7 @@ def ransomware_rows(payload):
         # Do not ingest the post_url, screenshot, infostealer, extortion details or raw files.
         sector = primitive(item, "activity", "sector", "industry", "victim_sector")
         content = "India ransomware " + sector
-        rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules()), {"victim":name,"actor":actor}))
+        rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules()), provider_attribution(item,"ransomware-live",name,actor)))
     return rows
 
 def fetch_ransomware(settings):
@@ -583,10 +640,10 @@ def socradar_rows(payload, url):
         ident = event_id(item, primitive(item,"title","name","victim"), primitive(item,"group","threat_actor"), date)
         if not ident:
             continue
-        # Provider landing page only, never follow or retain links in raw incident data.
+        # Keep only allowlisted provider-hosted references; never follow incident-data links.
         victim=structured_name(item,"victim","victim_name","organization","organization_name","company_name","target_organization")
         actor=structured_name(item,"group","group_name","threat_actor","actor","ransomware_group")
-        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date, org_token(victim,load_rules()),{"victim":victim,"actor":actor}))
+        rows.append((ident, content, SOC_REPORTS if is_ransom else "https://platform.socradar.com/", date, org_token(victim,load_rules()),provider_attribution(item,"socradar",victim,actor)))
     return rows
 
 def fetch_socradar(settings):
@@ -732,6 +789,9 @@ def record(c, src, ident, content, link, published, organization="", attribution
         victim=safe_name(attribution.get("victim"))
         actor=safe_name(attribution.get("actor"))
         c.execute("INSERT OR REPLACE INTO attribution VALUES(?,?,?)",(key,victim,actor))
+        victim_url=provider_reference(attribution.get("victim_url"),src.kind,"victim") if victim and not demo else ""
+        group_url=provider_reference(attribution.get("group_url"),src.kind,"group") if actor and not demo else ""
+        c.execute("INSERT OR REPLACE INTO provider_refs VALUES(?,?,?)",(key,victim_url,group_url))
     return cur.rowcount
 
 def process_rows(c, src, rows, rules):
@@ -1098,9 +1158,11 @@ def query_events(params):
         clauses.append("kind = ?")
         values.append(kind)
     with connect() as c:
-        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor,coalesce(provider_refs.victim_url,'') AS victim_url,coalesce(provider_refs.group_url,'') AS group_url FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key LEFT JOIN provider_refs ON events.key=provider_refs.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
     for row in rows:
         row["research_url"],row["research_label"]=research_reference(row["actor"])
+        row["victim_url"]=provider_reference(row["victim_url"],row["kind"],"victim") if row["victim"] and not row["demo"] else ""
+        row["group_url"]=provider_reference(row["group_url"],row["kind"],"group") if row["actor"] and not row["demo"] else ""
         if row["demo"]:
             row["research_url"]=row["research_label"]=""
     return rows
@@ -1163,7 +1225,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.path == "/export.csv":
                 out = io.StringIO()
                 writer = csv.writer(out)
-                fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo","victim","actor","research_url","research_label")
+                fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo","victim","actor","research_url","research_label","victim_url","group_url")
                 writer.writerow((*fields,"incident_id"))
                 for g in groups_for(query_events(params)):
                     for row in g["members"]:

@@ -11,3 +11,5 @@
 @media(max-width:780px){.monitor-grid{grid-template-columns:1fr}.top-right{justify-content:flex-start}}
 
 .research-link{margin:0 0 6px;min-width:130px;overflow-wrap:anywhere}.report th:nth-child(3),.report th:nth-child(4){min-width:135px}.report td:nth-child(3),.report td:nth-child(4){overflow-wrap:anywhere;max-width:230px}
+
+.group-search{display:block;margin-top:5px;font-size:12px;white-space:normal;text-align:left;max-width:210px;overflow-wrap:anywhere}.report th:nth-child(5){min-width:160px}
