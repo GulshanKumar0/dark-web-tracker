@@ -10,6 +10,8 @@ on:
       - 'exam_intel.py'
       - 'test_exam_intel.py'
       - 'package_release.py'
+      - 'startup_lock.py'
+      - 'test_startup_lock.py'
       - 'test_banking_intel.py'
       - 'web/**'
       - 'requirements.txt'
@@ -41,16 +43,54 @@ jobs:
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'icw-playwright'
           python -m pip install playwright
           python -m playwright install chromium
+      - name: Generate password verifier
+        env:
+          ICW_RELEASE_PASSWORD: ${{ secrets.ICW_RELEASE_PASSWORD }}
+        run: python package_release.py
       - name: Package the dashboard
-        run: python -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --collect-submodules telethon --collect-data certifi app.py
-      - name: Smoke test packaged dashboard without network collection
+        run: python -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --add-data "build/startup-lock.json;." --collect-submodules telethon --collect-data certifi app.py
+      - name: Smoke test password-protected dashboard and existing settings
         shell: pwsh
+        env:
+          ICW_RELEASE_PASSWORD: ${{ secrets.ICW_RELEASE_PASSWORD }}
         run: |
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'icw-playwright'
           $env:WATCH_NO_BROWSER = '1'
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'IndiaCyberWatch-smoketest'
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
-          $proc = Start-Process -FilePath (Join-Path (Get-Location) 'dist\IndiaCyberWatch.exe') -ArgumentList '--offline','--demo','--port','8789' -PassThru
+          function Start-LockedDashboard([string]$password) {
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = Join-Path (Get-Location) 'dist\IndiaCyberWatch.exe'
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardInput = $true
+            $psi.Environment.Remove('ICW_RELEASE_PASSWORD') | Out-Null
+            foreach ($arg in @('--password-stdin','--offline','--demo','--port','8789')) {
+              $psi.ArgumentList.Add($arg)
+            }
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $p.StandardInput.WriteLine($password)
+            $p.StandardInput.Close()
+            return $p
+          }
+          $workspace = Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch'
+          $bad = Start-LockedDashboard ([Guid]::NewGuid().ToString())
+          if (-not $bad.WaitForExit(30000)) {
+            taskkill /PID $bad.Id /T /F 2>$null
+            throw 'Wrong password did not terminate startup'
+          }
+          if ($bad.ExitCode -eq 0 -or (Test-Path $workspace)) {
+            throw 'Wrong password was accepted or touched the workspace'
+          }
+          # Simulate a prior installation; synthetic credentials and dummy local session only.
+          New-Item -ItemType Directory -Force (Join-Path $workspace 'data') | Out-Null
+          $envFile = Join-Path $workspace '.env'
+          @('RANSOMWARE_ENABLED=0','RANSOMWARE_LIVE_API_KEY=synthetic-existing-ransom-key','TELEGRAM_API_ID=123456','TELEGRAM_API_HASH=synthetic-existing-telegram-hash') | Set-Content -Encoding utf8 $envFile
+          $sessionFile = Join-Path $workspace 'data\telegram.session'
+          Set-Content -Encoding utf8 $sessionFile 'synthetic session preservation test'
+          $beforeEnv = (Get-FileHash $envFile).Hash
+          $beforeSession = (Get-FileHash $sessionFile).Hash
+          $proc = Start-LockedDashboard $env:ICW_RELEASE_PASSWORD
           try {
             $result = $null
             for ($i=0; $i -lt 60; $i++) {
@@ -73,12 +113,14 @@ jobs:
             $csv = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8789/export.csv?demo=1'
             if ($csv.Content -notmatch 'victim,actor,research_url,research_label,victim_url,group_url,incident_id,headline,institutions,signals,evidence_type') { throw 'Attribution CSV columns unavailable' }
             $settings = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings'
-            if ($null -eq $settings.configured -or $settings.configured.RANSOMWARE_LIVE_API_KEY -or $html.Content -notmatch 'id="api-settings"') {
-              throw 'Packaged API settings screen was not available'
+            if ($null -eq $settings.configured -or -not $settings.configured.RANSOMWARE_LIVE_API_KEY -or -not $settings.configured.TELEGRAM_API_HASH -or -not $settings.telegram_session -or $settings.values.TELEGRAM_API_ID -ne '123456' -or $html.Content -notmatch 'id="api-settings"') {
+              throw 'Existing Telegram or Ransomware.live credentials were not preserved'
             }
+            if ((Get-FileHash $envFile).Hash -ne $beforeEnv -or (Get-FileHash $sessionFile).Hash -ne $beforeSession) { throw 'Startup modified existing local credentials or session' }
+            if (($settings | ConvertTo-Json -Depth 8) -match 'synthetic-existing-') { throw 'Stored API secret was exposed by settings endpoint' }
             $body = '{"values":{"RANSOMWARE_LIVE_API_KEY":"synthetic-smoke-key","RANSOMWARE_ENABLED":"0"}}'
             $saved = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings' -Method Post -ContentType 'application/json' -Headers @{'Origin'='http://127.0.0.1:8789'; 'X-Watch-Action'='scan'} -Body $body
-            if (-not $saved.configured.RANSOMWARE_LIVE_API_KEY -or (($saved | ConvertTo-Json -Depth 8) -match 'synthetic-smoke-key')) {
+            if (-not $saved.configured.RANSOMWARE_LIVE_API_KEY -or -not $saved.configured.TELEGRAM_API_HASH -or -not $saved.telegram_session -or (($saved | ConvertTo-Json -Depth 8) -match 'synthetic-smoke-key')) {
               throw 'Packaged API settings failed or disclosed a synthetic credential'
             }
             $config = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/configuration'
@@ -99,30 +141,25 @@ jobs:
           } finally {
             taskkill /PID $proc.Id /T /F 2>$null
           }
-      - name: Encrypt and verify the tested executable
-        if: github.ref == 'refs/heads/main'
-        env:
-          ICW_RELEASE_PASSWORD: ${{ secrets.ICW_RELEASE_PASSWORD }}
-        run: python package_release.py
-      - name: Upload encrypted Windows package
+      - name: Upload tested password-protected EXE
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: IndiaCyberWatch-Windows-encrypted
-          path: dist/IndiaCyberWatch.7z
+          name: IndiaCyberWatch-Windows
+          path: dist/IndiaCyberWatch.exe
           if-no-files-found: error
-      - name: Publish encrypted Windows release
+      - name: Publish Windows executable
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.7.0'
+          $tag = 'windows-v1.7.1'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag dist/IndiaCyberWatch.7z --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.7 for Windows' --notes 'AES-encrypted 7-Zip archive: download the package and enter the owner-provided password when extracting IndiaCyberWatch.exe. No password or unencrypted v1.7 EXE is included in the release or Actions artifacts. Examination paper leak detection, manual free-quota global Telegram public-post search, opt-in live monitoring of subscribed public broadcast channels, and updated CSV viewer. Reports are unverified. Existing local configuration and database are preserved.'
+            gh release create $tag dist/IndiaCyberWatch.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.7.1 for Windows' --notes 'Single Windows EXE. Double-click, enter the owner-provided startup password and the dashboard opens. No archive or extra extraction software required. Existing Telegram and Ransomware.live API settings, session files, and report database remain in the existing local workspace. All v1.7 examination intelligence features are retained. Startup password protection is a local access check, not DRM or an encrypted download.'
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
-            gh release upload $tag dist/IndiaCyberWatch.7z --clobber
+            gh release upload $tag dist/IndiaCyberWatch.exe --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed' }
           }
