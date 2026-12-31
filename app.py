@@ -32,6 +32,7 @@ from urllib.parse import urljoin, urlsplit, parse_qs, parse_qsl
 from xml.etree import ElementTree as ET
 import banking_intel as bi
 import exam_intel as ei
+import startup_lock
 import queue
 
 ASSETS = Path(__file__).resolve().parent
@@ -706,7 +707,7 @@ def fetch_feed(src, rules=None):
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.7","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/1.7.1","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
@@ -1510,7 +1511,11 @@ def main():
     p.add_argument("--automatic", action="store_true", help="Automatically scan on startup, including in the Windows executable")
     p.add_argument("--once", action="store_true", help="Scan once and exit")
     p.add_argument("--telegram-login", action="store_true", help="Authorize Telegram locally")
+    p.add_argument("--password-stdin", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
+    # Authenticate before touching settings, data, network, or the local HTTP server.
+    if FROZEN and not startup_lock.unlock(ASSETS / startup_lock.FILENAME, password_stdin=args.password_stdin):
+        return 1
     OFFLINE=args.offline
     initialize_workspace()
     if args.telegram_login:
@@ -1544,4 +1549,4 @@ def main():
         httpd.server_close()
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
