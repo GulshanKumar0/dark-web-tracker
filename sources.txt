@@ -6,6 +6,14 @@
 #
 # Public RSS/Atom reporting sources:
 rss | BleepingComputer | https://www.bleepingcomputer.com/feed/ | global
+# India-focused regulator/exchange feeds still require a recognised threat phrase.
+rss | RBI press releases | https://rbi.org.in/pressreleases_rss.xml | india
+rss | RBI notifications | https://rbi.org.in/notifications_rss.xml | india
+rss | NSE corporate announcements | https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml | india
+rss | BSE corporate announcements | https://www.bseindia.com/data/xml/announcements.xml | india
+rss | SEBI announcements | https://www.sebi.gov.in/sebirss.xml | india
+rss | ET BFSI news | https://bfsi.economictimes.indiatimes.com/rss/lateststories | global
+cert-in | CERT-In / CSIRT-Fin advisories | https://www.cert-in.org.in/s2cMainServlet?pageid=PUBADVLIST | india
 # rss | The Hacker News | https://feeds.feedburner.com/TheHackersNews | global
 #
 # Telegram: use the public username or t.me public channel/group URL; not invite links.

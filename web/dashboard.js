@@ -20,9 +20,9 @@ function initAccordions(){
 }
 initAccordions();
 
-const platform = {"rss":"Public RSS","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
+const platform = {"rss":"Public RSS","cert-in":"CERT-In","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
 let generation=0;
-const params=()=>new URLSearchParams({q:$("q").value,category:$("category").value,kind:$("kind").value,days:$("days").value,demo:$("demo").checked?"1":"0"});
+const params=()=>new URLSearchParams({q:$("q").value,category:$("category").value,kind:$("kind").value,signal:$("signal").value,days:$("days").value,demo:$("demo").checked?"1":"0"});
 const fmt=value=>value?new Date(value).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"}):"—";
 function cell(row,text){const td=document.createElement("td");td.textContent=text;row.append(td);return td;}
 function badge(td,text){const el=document.createElement("span");el.className="pill "+text.toLowerCase();el.textContent=text;td.append(el);}
@@ -111,12 +111,12 @@ function render(d){
   for(const g of d.groups){
     const members=g.members,e=members[0],row=document.createElement("tr"),values=k=>[...new Set(members.flatMap(v=>v[k].split(", ")))].join(", ");
     const date=cell(row,fmt(g.seen));if(e.published)note(date,"Published "+fmt(e.published));
-    cell(row,values("categories"));victimReports(cell(row,""),members);cell(row,names(members,"actor"));groupReports(cell(row,""),members);defensiveResearch(cell(row,""),members);cell(row,values("regions"));cell(row,values("sectors"));
+    const threat=cell(row,values("categories"));const signals=[...new Set(members.flatMap(m=>(m.signals||"").split(", ")).filter(Boolean))];if(signals.length)note(threat,signals.join(" · "));const institutions=[...new Set(members.flatMap(m=>(m.institutions||"").split(", ")).filter(Boolean))];if(institutions.length)note(threat,"Mentioned: "+institutions.join(" · "));if(e.headline)note(threat,e.headline);victimReports(cell(row,""),members);cell(row,names(members,"actor"));groupReports(cell(row,""),members);defensiveResearch(cell(row,""),members);cell(row,values("regions"));cell(row,values("sectors"));
     const src=cell(row,g.platforms.map(k=>platform[k]||k).join(", "));note(src,members.length+" report"+(members.length===1?"":"s"));
     const pr=cell(row,"");badge(pr,g.priority);note(pr,g.correlated?"Possible cross-platform match":e.basis+(e.demo?" · SYNTHETIC":""));
     const dest=cell(row,"");dest.className="evidence";
     const details=document.createElement("details"),summary=document.createElement("summary");details.dataset.group=g.id;details.open=openGroups.has(g.id);summary.textContent="View "+members.length+" reference"+(members.length===1?"":"s");details.append(summary);
-    for(const m of members){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));if(m.victim)note(item,"Reported victim: "+m.victim);if(m.actor)note(item,"Claimed group: "+m.actor);sourceLink(item,m);details.append(item);}
+    for(const m of members){const item=document.createElement("div");item.className="evidence-item";note(item,m.source+" · "+(platform[m.kind]||m.kind));note(item,fmt(m.published||m.seen));if(m.evidence_type)note(item,m.evidence_type);if(m.headline)note(item,m.headline);if(m.victim)note(item,"Reported victim: "+m.victim);if(m.actor)note(item,"Claimed group: "+m.actor);sourceLink(item,m);details.append(item);}
     dest.append(details);$("events").append(row);
   }
   const tg=d.telegram_live;$("tg-status").textContent=tg.status;$("tg-status").className="pill "+(tg.active?"ok":"pending");
@@ -141,7 +141,7 @@ function render(d){
 async function refresh(){const g=++generation;const args=params();$("export").href="/export.csv?"+args;try{const r=await fetch("/api/dashboard?"+args);if(!r.ok)throw Error("Dashboard unavailable");const data=await r.json();if(g===generation)render(data);}catch(e){if(g===generation){$("activity").textContent="Cannot connect";const h=$("health-summary");h.textContent="Connection unavailable";h.className="pill error";}}}
 $("scan").addEventListener("click",async()=>{try{$("scan").disabled=true;$("activity").textContent="Scan requested…";const r=await fetch("/api/scan",{method:"POST",headers:{"X-Watch-Action":"scan"}});if(!r.ok)throw Error("Scan unavailable");setTimeout(refresh,500);}catch{$("activity").textContent="Scan request failed";$("scan").disabled=false;}});
 $("edit-sources").addEventListener("click",async()=>{try{const r=await fetch("/api/open-sources",{method:"POST",headers:{"X-Watch-Action":"scan"}});const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to open sources");$("activity").textContent="Sources opened";}catch(e){$("errors").textContent=e.message;}});
-for(const id of ["q","category","kind","days","demo"])$(id).addEventListener(id==="q"?"input":"change",refresh);
+for(const id of ["q","category","signal","kind","days","demo"])$(id).addEventListener(id==="q"?"input":"change",refresh);
 const publicInputs={"RANSOMWARE_ENABLED":"ransomware-enabled","SOCRADAR_ENABLED":"socradar-enabled","SOCRADAR_AUTOMATIC":"socradar-auto","SOCRADAR_COMPANY_ID":"socradar-company","SOCRADAR_API_URL":"socradar-url","SOCRADAR_AUTH_MODE":"socradar-auth","TELEGRAM_API_ID":"telegram-id"};
 const secretInputs={"RANSOMWARE_LIVE_API_KEY":"ransomware-key","SOCRADAR_API_KEY":"socradar-key","TELEGRAM_API_HASH":"telegram-hash"};
 const clearInputs={"RANSOMWARE_LIVE_API_KEY":"ransomware-clear","SOCRADAR_API_KEY":"socradar-clear","TELEGRAM_API_HASH":"telegram-clear"};
@@ -182,12 +182,20 @@ refresh();setInterval(refresh,5000);
 const threatCats=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
 const threatBoxes={};
 for(const cat of threatCats){const label=document.createElement("label");label.className="field";label.textContent=cat+" phrases (one per line)";const t=document.createElement("textarea");t.rows=2;label.append(t);$("threat-keywords").append(label);threatBoxes[cat]=t;}
-let revision="";
+let revision="",recommended=[];
 const lines=value=>value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
-function configFill(data){revision=data.revision;$("source-text").value=data.sources;$("region-keywords").value=data.rules.regions.join("\n");$("org-keywords").value=data.rules.organizations.map(a=>a.join(" | ")).join("\n");for(const cat of threatCats)threatBoxes[cat].value=(data.rules.threats[cat]||[]).join("\n");$("save-config").disabled=false;}
+function configFill(data){revision=data.revision;recommended=data.recommended_sources||[];$("add-recommended").disabled=!recommended.length;$("source-text").value=data.sources;$("region-keywords").value=data.rules.regions.join("\n");$("org-keywords").value=data.rules.organizations.map(a=>a.join(" | ")).join("\n");for(const cat of threatCats)threatBoxes[cat].value=(data.rules.threats[cat]||[]).join("\n");$("save-config").disabled=false;}
 async function localPost(path,payload){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Watch-Action":"scan"},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d;}
 async function configLoad(){try{const r=await fetch("/api/configuration");if(!r.ok)throw Error("Cannot load saved configuration");configFill(await r.json());$("config-message").textContent="Loaded local configuration.";}catch(e){$("config-message").textContent=e.message;}}
 $("load-config").addEventListener("click",configLoad);
+$("add-recommended").addEventListener("click",()=>{
+  const current=$("source-text").value;
+  const key=line=>{const a=line.split("|").map(v=>v.trim());return a.length===4?a[0]+"|"+a[2].toLowerCase():"";};
+  const used=new Set(lines(current).filter(x=>!x.startsWith("#")).map(key));
+  const missing=recommended.filter(x=>!used.has(key(x)));
+  if(missing.length){$("source-text").value=current.trimEnd()+"\n"+missing.join("\n")+"\n";$("config-message").textContent=missing.length+" sources added to the editor. Click Save sources & keywords to enable them.";}
+  else $("config-message").textContent="All recommended sources are already in the editor.";
+});
 $("config-form").addEventListener("submit",async e=>{e.preventDefault();$("save-config").disabled=true;try{const rules={regions:lines($("region-keywords").value),threats:Object.fromEntries(threatCats.map(c=>[c,lines(threatBoxes[c].value)])),organizations:lines($("org-keywords").value).map(l=>l.split("|").map(v=>v.trim()).filter(Boolean))};const d=await localPost("/api/configuration",{revision,sources:$("source-text").value,rules});configFill(d);$("config-message").textContent="Saved locally. Rules apply to future scans; live channel list refreshes within the next catch-up cycle.";refresh();}catch(e){$("config-message").textContent=e.message;}finally{$("save-config").disabled=false;}});
 for(const [id,action] of [["tg-start","telegram-start"],["tg-stop","telegram-stop"],["schedule-start","schedule-start"],["schedule-stop","schedule-stop"]])$(id).addEventListener("click",async()=>{try{const d=await localPost("/api/monitor",{action,interval:Number($("schedule-interval").value)});$("monitor-message").textContent=d.status;refresh();}catch(e){$("monitor-message").textContent=e.message;}});
 configLoad();

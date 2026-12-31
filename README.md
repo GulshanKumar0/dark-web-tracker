@@ -1,8 +1,8 @@
 # India Cyber Watch
 
-A local, browser-based Python threat-intelligence dashboard for authorized public reporting and licensed Ransomware.live / SOCRadar metadata feeds. It identifies potential Indian cyber threats from public RSS/Atom reporting, explicitly configured public Telegram reporting channels/groups, and approved public onion RSS/Atom feeds through a locally running Tor SOCKS proxy.
+A local, browser-based Python threat-intelligence dashboard for authorized public reporting and licensed Ransomware.live / SOCRadar metadata feeds. It identifies potential Indian cyber threats from public RSS/Atom reporting, the fixed public CERT-In advisory index, explicitly configured public Telegram reporting channels/groups, and approved public onion RSS/Atom feeds through a locally running Tor SOCKS proxy.
 
-**Reports are keyword matches, not verified attacks.** Collected report rows do not store credentials, stolen records, attachment contents, user identifiers or raw forum messages. API credentials are stored separately in the local .env file. Source URLs are report references, not download links. Never use the project to obtain leaked data or monitor private chats.
+**Reports are keyword matches, not verified attacks.** Collected report rows do not store credentials, stolen records, attachment contents or raw forum messages. Selected known public publisher headlines are bounded and redacted; entity names mentioned are not verified victims. API credentials are stored separately in the local .env file. Source URLs are report references, not download links. Never use the project to obtain leaked data or monitor private chats.
 
 ## Windows executable
 
@@ -38,11 +38,22 @@ TYPE | LABEL | ADDRESS | SCOPE
 
 - **rss**: public HTTPS RSS/Atom threat-reporting feed.
 - **telegram**: a public reporting channel or group username (@username) or its public t.me URL. No invite links, private groups, or automated joining.
+- **cert-in**: the fixed CERT-In public advisory index, not a general HTML crawler.
 - **onion-rss**: approved public text-only RSS/Atom feed on an onion v3 address. An ordinary HTML forum URL is not a feed and is not supported.
 - **global**: detect explicit India/Indian-region keywords in an item.
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## Upgrade to v1.6 (banking intelligence engine)
+
+1. Download the latest tested [Windows executable](https://github.com/GulshanKumar0/dark-web-tracker/releases/latest/download/IndiaCyberWatch.exe). Close the old EXE before launching under the same Windows user. SQLite, API keys, Telegram sessions and customized source lists stay in the existing local workspace.
+2. Fresh installations include RBI press releases and notifications, NSE and BSE corporate announcements, SEBI RSS, ET BFSI news RSS (personal/local use), CERT-In's fixed official advisory index and the previous BleepingComputer source. An unchanged stock v1.5 source file is upgraded automatically. If you have a customized source list, open **Sources & keywords**, click **Add recommended sources**, then **Save sources & keywords**. Review the staged list before saving; no credentials or custom sources are overwritten. Only authorized public feeds may be enabled.
+3. Click **Run**, expand **Source health**, and check each source's latest status. Use **Threat signal** to filter financial theft, credential compromise, cloud infrastructure breach, third-party vendor incident, malicious bot traffic or unauthorised transactions. Search for bank names, approved publisher headlines, signals and evidence labels; bank mentions are not verified victim attribution. The preloaded bank dictionary covers major public/private, payments, small finance, selected regional/cooperative institutions and NPCI.
+4. Source evidence distinguishes exchange filing leads, regulatory publications, security advisories, public news reports and provider claims. An RSS filing lead is not a verified incident; official filings can be opened manually where the feed provides an allowlisted PDF reference. No attachments are fetched by the program. No automatic actor attribution or guaranteed verification.
+5. Rules revisions invalidate old feed fingerprints/conditional validators so available recent items can be reconsidered. SQLite adds a separate metadata table without deleting historical rows. Older records are not reconstructed if the source no longer exposes them. CSV exports and GitHub report viewer support both old and new columns (headline, institutions, signals, evidence_type).
+6. Automatic scans check recommended public feeds no more often than every five minutes; CERT-In no more often than every 15 minutes. The explicit CERT-In connector requests only its public advisory index (with a bounded prior-year fallback early in January), parses advisory ID/date/title, and never follows article/attachment links. RSS history is limited to returned entries, with bounded response sizes. If exchange feed metadata does not describe a cyber incident, the app may miss that filing; review the original disclosure for confirmation.
+7. Source endpoint provenance: [RBI RSS](https://www.rbi.org.in/Scripts/rss.aspx), [NSE RSS](https://www.nseindia.in/static/rss-feed), [BSE public announcement feed](https://www.bseindia.com/data/xml/announcements.xml), [SEBI RSS](https://www.sebi.gov.in/rss.html), [ET BFSI RSS](https://bfsi.economictimes.indiatimes.com/rss/), [CERT-In advisories](https://www.cert-in.org.in/s2cMainServlet?pageid=PUBADVLIST). Public RSS is intended for local reading; institutional/commercial redistribution or licensed bulk feeds require checking terms. No live connection is guaranteed (network, feed format, rate limits, access terms). Source health reports failures, not fabricated incidents.
 
 ## Upgrade to v1.5 (SOC dashboard redesign)
 
