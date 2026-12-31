@@ -121,7 +121,12 @@ function render(d){
   }
   const tg=d.telegram_live;$("tg-status").textContent=tg.status;$("tg-status").className="pill "+(tg.active?"ok":"pending");
   $("tg-counts").textContent=tg.channels+" channels · "+tg.received+" live posts · "+tg.added+" new matches";
-  $("tg-start").disabled=tg.active;$("tg-stop").disabled=!tg.active;
+  $("tg-start").disabled=tg.active;$("tg-stop").disabled=!tg.active;$("tg-public-watch").disabled=tg.active;
+  if(tg.active)$("tg-public-watch").checked=!!tg.watch_public;
+  if(tg.watch_public)$("tg-counts").textContent+=" · "+tg.discovered+" additional public channels seen";
+  if(!$("exam-query").options.length)for(const phrase of d.exam_queries||[]){const opt=document.createElement("option");opt.value=phrase;opt.textContent=phrase;$("exam-query").append(opt);}
+  $("exam-search").disabled=!tg.active||tg.search_busy||!$("exam-query").options.length;
+  $("exam-search-status").textContent=tg.search_status;
   $("schedule-status").textContent=d.state.interval?"Every "+d.state.interval+" sec":"Stopped";
   $("schedule-status").className="pill "+(d.state.interval?"ok":"pending");$("schedule-start").disabled=!!d.state.interval;$("schedule-stop").disabled=!d.state.interval;
   // Summaries are visible and updated even while their accordion is collapsed.
@@ -179,7 +184,7 @@ loadSettings();
 
 refresh();setInterval(refresh,5000);
 
-const threatCats=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
+const threatCats=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat","Exam paper leak"];
 const threatBoxes={};
 for(const cat of threatCats){const label=document.createElement("label");label.className="field";label.textContent=cat+" phrases (one per line)";const t=document.createElement("textarea");t.rows=2;label.append(t);$("threat-keywords").append(label);threatBoxes[cat]=t;}
 let revision="",recommended=[];
@@ -197,5 +202,7 @@ $("add-recommended").addEventListener("click",()=>{
   else $("config-message").textContent="All recommended sources are already in the editor.";
 });
 $("config-form").addEventListener("submit",async e=>{e.preventDefault();$("save-config").disabled=true;try{const rules={regions:lines($("region-keywords").value),threats:Object.fromEntries(threatCats.map(c=>[c,lines(threatBoxes[c].value)])),organizations:lines($("org-keywords").value).map(l=>l.split("|").map(v=>v.trim()).filter(Boolean))};const d=await localPost("/api/configuration",{revision,sources:$("source-text").value,rules});configFill(d);$("config-message").textContent="Saved locally. Rules apply to future scans; live channel list refreshes within the next catch-up cycle.";refresh();}catch(e){$("config-message").textContent=e.message;}finally{$("save-config").disabled=false;}});
-for(const [id,action] of [["tg-start","telegram-start"],["tg-stop","telegram-stop"],["schedule-start","schedule-start"],["schedule-stop","schedule-stop"]])$(id).addEventListener("click",async()=>{try{const d=await localPost("/api/monitor",{action,interval:Number($("schedule-interval").value)});$("monitor-message").textContent=d.status;refresh();}catch(e){$("monitor-message").textContent=e.message;}});
+for(const [id,action] of [["tg-start","telegram-start"],["tg-stop","telegram-stop"],["schedule-start","schedule-start"],["schedule-stop","schedule-stop"]])$(id).addEventListener("click",async()=>{try{const d=await localPost("/api/monitor",{action,interval:Number($("schedule-interval").value),watch_public:$("tg-public-watch").checked});$("monitor-message").textContent=d.status;refresh();}catch(e){$("monitor-message").textContent=e.message;}});
+$("exam-search").addEventListener("click",async()=>{try{$("exam-search").disabled=true;await localPost("/api/monitor",{action:"exam-search",query:$("exam-query").value});refresh();}catch(e){$("exam-search-status").textContent=e.message;$("exam-search").disabled=false;}});
+$("exam-filter").addEventListener("click",()=>{$("category").value="Exam paper leak";$("kind").value="";$("signal").value="";$("q").value="";refresh();document.getElementById("reports").scrollIntoView({behavior:"smooth"});});
 configLoad();
