@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, parse_qs, parse_qsl
 from xml.etree import ElementTree as ET
+import banking_intel as bi
 
 ASSETS = Path(__file__).resolve().parent
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -55,6 +56,15 @@ def initialize_workspace():
     BASE.mkdir(parents=True, exist_ok=True)
     if FROZEN and not SOURCE_FILE.exists():
         shutil.copyfile(ASSETS / "sources.txt", SOURCE_FILE)
+    elif FROZEN and not (BASE / "sources.local.txt").exists():
+        # Only migrate the exact stock v1.5 configuration; never replace customized lists.
+        try:
+            if digest(SOURCE_FILE.read_text(encoding="utf-8-sig")) == "0cfc00c42e31913b029b8a6f14341e2a39b96f08e4c0bedb6280538f05f17528":
+                tmp=SOURCE_FILE.with_suffix(".upgrade.tmp")
+                shutil.copyfile(ASSETS / "sources.txt", tmp)
+                os.replace(tmp, SOURCE_FILE)
+        except OSError:
+            pass
 
 UTC = dt.timezone.utc
 MAX_BYTES = 2_000_000
@@ -79,10 +89,10 @@ CONFIG_LOCK = threading.RLock()
 API_SOURCE_KINDS = {"ransomware-live", "socradar"}
 CATEGORIES = {
     "Ransomware": r"\bransomware\b|\bransom\s+attack\b|\bdouble extortion\b|रैनसमवेयर",
-    "Data breach": r"\bdata\s+(?:breach|leak|exposure|theft)\b|\b(?:breached|exposed|leaked)\s+(?:database|records|data)\b|डेटा\s*लीक",
+    "Data breach": r"\bdata\s+(?:breach|leak|exposure|theft)\b|\b(?:breached|exposed|leaked)\s+(?:database|records|data)\b|\b(?:customer\s+)?(?:records|data|database)\s+(?:(?:were|was|are)\s+)?(?:breached|exposed|leaked|stolen)\b|डेटा\s*लीक",
     "Financial fraud": r"\b(?:fraud|phishing|smishing|vishing|scam|upi fraud|banking trojan)\b|धोखाधड़ी|फर्जीवाड़ा",
     "Malware": r"\b(?:malware|trojan|infostealer|spyware|botnet|worm|malicious app|malicious campaign)\b|मैलवेयर",
-    "Cyber threat": r"\b(?:cyberattack|cyber attack|cyber threat|ddos|cyber espionage|security incident|zero-day)\b|साइबर\s*हमल",
+    "Cyber threat": r"\b(?:cyber[\s-]*(?:attack[s]?|incident[s]?|threat[s]?|breach|heist)|cybersecurity\s+(?:incident[s]?|breach|attack[s]?|alert[s]?)|cyber\s+security\s+(?:incident[s]?|breach|attack[s]?)|ddos|cyber espionage|security incident|zero-day|unauthori[sz]ed access|compromised\s+(?:systems?|infrastructure)|ai[\s-]*driven\s+attacks?|threat actors?\s+exploiting|abuse\s+of\s+business\s+payment\s+workflows)\b|साइबर\s*हमल",
 }
 INDIA = {
     "India": r"\bindia(?:n|ns)?\b|भारत|भारतीय|\bCERT[- ]?In\b|\bNCIIPC\b",
@@ -101,7 +111,7 @@ INDIA = {
 }
 SECTORS = {
     "Government": r"\b(?:government|ministry|municipal|public sector|gov\.in|nic\.in)\b",
-    "Finance": r"\b(?:bank|banking|financial|finance|payment|fintech|upi|insurance)\b",
+    "Finance": r"\b(?:banks?|banking|financial|finance|payments?|fintech|upi|insurance|bfsi|nbfcs?|lender[s]?)\b",
     "Healthcare": r"\b(?:hospital|healthcare|medical|clinic|patient)\b",
     "Education": r"\b(?:university|school|college|education)\b",
     "Critical infrastructure": r"\b(?:energy|power grid|electricity|telecom|transport|railway|airport)\b",
@@ -192,14 +202,19 @@ def watched_tokens(text,rules):
 
 def classify(text, scope, rules=None):
     rules = load_rules() if rules is None else rules
-    matches = [k for k, v in CATEGORIES.items() if re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
+    signals = bi.threat_signals(text)
+    extra_categories = bi.signal_categories(signals)
+    matches = [k for k, v in CATEGORIES.items() if k in extra_categories or re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
+    banks = bi.mentioned_banks(text)
     regions = [k for k, v in INDIA.items() if re.search(v, text, re.I)]
+    if banks and not regions:
+        regions.append("India banking institution")
     if any(literal_match(text,p) for p in rules["regions"]):
         regions.append("Custom India keyword")
     if not matches or not (regions or scope == "india"):
         return None
-    sectors = [k for k, v in SECTORS.items() if re.search(v, text, re.I)] or ["Unspecified"]
-    priority = "High" if "Ransomware" in matches or "Data breach" in matches else "Review"
+    sectors = [k for k, v in SECTORS.items() if (k == "Finance" and banks) or re.search(v, text, re.I)] or ["Unspecified"]
+    priority = "High" if "Ransomware" in matches or "Data breach" in matches or any(x in signals for x in ("Financial theft","Unauthorised transactions")) else "Review"
     return matches, regions or ["India-focused source"], sectors, priority, "Keyword match" if regions else "Source scope"
 
 def validated_address(kind, address):
@@ -214,6 +229,10 @@ def validated_address(kind, address):
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", address):
             raise ValueError("Invalid public Telegram username.")
         return address.lower()
+    if kind == "cert-in":
+        if address != bi.CERT_INDEX:
+            raise ValueError("Use the fixed official CERT-In advisory index URL.")
+        return address
     p = urlsplit(address)
     if p.username or p.password or not p.hostname or p.fragment or p.query:
         raise ValueError("Use a plain feed URL without credentials, query, or fragment.")
@@ -273,6 +292,10 @@ def connect():
     );
     CREATE TABLE IF NOT EXISTS provider_refs(
       event_key TEXT PRIMARY KEY, victim_url TEXT NOT NULL, group_url TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS report_meta(
+      event_key TEXT PRIMARY KEY, headline TEXT NOT NULL, institutions TEXT NOT NULL,
+      signals TEXT NOT NULL, evidence_type TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS health(
       source_key TEXT PRIMARY KEY, source TEXT, kind TEXT, checked TEXT, status TEXT, detail TEXT, cursor INTEGER DEFAULT 0
@@ -665,25 +688,25 @@ def public_host(host):
             raise ValueError("Private or reserved addresses are not supported.")
 
 def rules_revision(src, rules):
-    return digest(json.dumps([src.scope,src.label,rules],ensure_ascii=False,sort_keys=True))
+    return digest(json.dumps([bi.ENGINE_REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
 
 def fetch_feed(src, rules=None):
     rules=load_rules() if rules is None else rules
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.2","Accept":"application/rss+xml,application/atom+xml,application/xml,text/xml"}
-    if cache and cache["revision"]==revision:
+    headers={"User-Agent":"IndiaCyberWatch/1.6","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
     import requests
-    p = urlsplit(src.address)
+    p = urlsplit(validated_address(src.kind,src.address))
     proxy = {"http": TOR_PROXY, "https": TOR_PROXY} if src.kind == "onion-rss" else {}
-    if src.kind == "rss":
+    if src.kind in ("rss","cert-in"):
         public_host(p.hostname)
     with requests.Session() as session:
         session.trust_env = False
-        url = src.address
+        url = bi.cert_index_url(dt.datetime.now(UTC).year) if src.kind=="cert-in" else src.address
         # Never follow redirects to another host, private infrastructure, or downloads.
         for attempt in range(3):
             with session.get(url, proxies=proxy, timeout=(10, 20), allow_redirects=False,
@@ -691,21 +714,47 @@ def fetch_feed(src, rules=None):
                 if r.status_code==304:
                     return None, None
                 if r.is_redirect:
+                    if src.kind=="cert-in":
+                        raise ValueError("Unexpected CERT-In index redirect; source not followed.")
                     target = urljoin(url, r.headers.get("Location", ""))
                     t = urlsplit(target)
-                    if (t.scheme, t.netloc) != (p.scheme, p.netloc) or t.username or t.password or t.query or t.fragment:
+                    allowed_official_alias=(
+                        src.kind=="rss" and src.address in bi.OFFICIAL_FEEDS and t.scheme=="https" and t.port in (None,443) and t.path==p.path
+                        and any(p.hostname in hosts and t.hostname in hosts for hosts in (
+                            {"rbi.org.in","www.rbi.org.in"},
+                            {"nsearchives.nseindia.com","archives.nseindia.com"},
+                            {"www.bseindia.com","beta.bseindia.com"},
+                        ))
+                    )
+                    if ((t.scheme, t.netloc) != (p.scheme, p.netloc) and not allowed_official_alias) or t.username or t.password or t.query or t.fragment:
                         raise ValueError("Cross-origin or unsupported redirect blocked.")
+                    if allowed_official_alias and t.hostname!=p.hostname:
+                        public_host(t.hostname)
                     url = target
                     continue
                 r.raise_for_status()
                 mime = r.headers.get("Content-Type", "").split(";")[0].lower()
-                if mime not in ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml", "application/rdf+xml"):
+                if src.kind=="cert-in":
+                    if mime not in ("text/html","application/xhtml+xml"):
+                        raise ValueError("CERT-In source did not return its public HTML advisory index.")
+                elif mime not in ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml", "application/rdf+xml"):
                     raise ValueError("Source did not return an RSS/Atom XML content type.")
                 blob = bytearray()
                 for chunk in r.iter_content(32768):
                     blob.extend(chunk)
                     if len(blob) > MAX_BYTES:
                         raise ValueError("Feed size limit exceeded.")
+                if src.kind=="cert-in":
+                    try:
+                        rows=bi.parse_cert_index(bytes(blob))
+                    except ValueError:
+                        today=dt.datetime.now(UTC)
+                        previous=bi.cert_index_url(today.year-1)
+                        if today.month==1 and today.day<=14 and url!=previous:
+                            url=previous
+                            continue
+                        raise
+                    return rows,("","",revision)
                 if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", blob, re.I):
                     raise ValueError("XML declarations with entities are not supported.")
                 return parse_feed(src, bytes(blob)), (r.headers.get("ETag","")[:500],r.headers.get("Last-Modified","")[:100],revision)
@@ -729,6 +778,13 @@ def same_origin_link(src, value):
     try:
         target = urljoin(src.address, value)
         p, origin = urlsplit(target), urlsplit(src.address)
+        if src.kind=="rss" and src.address in bi.OFFICIAL_FEEDS and p.scheme=="https" and not p.username and not p.password and p.port in (None,443):
+            if origin.hostname in ("nsearchives.nseindia.com","archives.nseindia.com") and p.hostname in ("nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com") and re.fullmatch(r"/corporate/[A-Za-z0-9_.%()-]{1,240}\.pdf",p.path,re.I):
+                return p._replace(query="",fragment="").geturl()[:700]
+            if origin.hostname=="www.bseindia.com" and p.hostname=="www.bseindia.com" and re.fullmatch(r"/xml-data/corpfiling/Attach(?:His|Live)/[A-Za-z0-9_.%()-]{1,240}\.pdf",p.path,re.I):
+                return p._replace(query="",fragment="").geturl()[:700]
+            if origin.hostname in ("rbi.org.in","www.rbi.org.in") and p.hostname in ("rbi.org.in","www.rbi.org.in") and re.fullmatch(r"/Scripts/(?:BS_PressReleaseDisplay|NotificationUser|BS_ViewMasDirections)\.aspx",p.path,re.I) and re.fullmatch(r"(?:prid|id)=\d+",p.query,re.I):
+                return p._replace(fragment="").geturl()[:700]
         if (p.scheme, p.netloc.lower()) == (origin.scheme, origin.netloc.lower()) and p.path and not p.username and not p.password:
             # Strip tracking parameters, fragments, and obvious download paths.
             if re.search(r"\b(?:download|dump|attachment)\b|\.(?:zip|rar|7z|sql|csv|exe|bin|pdf|torrent|gz)$", p.path, re.I):
@@ -740,6 +796,8 @@ def same_origin_link(src, value):
 
 def parse_feed(src, blob):
     root = ET.fromstring(blob)
+    if root.tag.rsplit("}",1)[-1].lower() not in ("rss","feed","rdf"):
+        raise ValueError("Source did not return an RSS/Atom feed.")
     def tag(e):
         return e.tag.rsplit("}", 1)[-1]
     def val(el, names):
@@ -760,12 +818,13 @@ def parse_feed(src, blob):
                 break
         ident = val(el, ("guid", "id")) or link or title
         published = iso_date(val(el, ("pubDate", "published", "updated", "date")))
-        rows.append((ident, clean_text(title + " " + body), same_origin_link(src, link) if link else "", published))
-        if len(rows) >= MAX_ITEMS:
+        public_title=bi.headline(clean_text(title)) if src.kind=="rss" and urlsplit(src.address).hostname in bi.HEADLINE_HOSTS else ""
+        rows.append((ident, clean_text(title + " " + body), same_origin_link(src, link) if link else "", published,"",None,False,public_title))
+        if len(rows) >= (1000 if src.address in bi.OFFICIAL_FEEDS else MAX_ITEMS):
             break
     return rows
 
-def record(c, src, ident, content, link, published, organization="", attribution=None, demo=False, rules=None):
+def record(c, src, ident, content, link, published, organization="", attribution=None, demo=False, public_title="", rules=None):
     rules=load_rules() if rules is None else rules
     result = classify(content, src.scope, rules)
     if not result:
@@ -775,6 +834,18 @@ def record(c, src, ident, content, link, published, organization="", attribution
     cur = c.execute("""INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (key, src.key, src.label, src.kind, published or "", now(), ", ".join(cats),
          ", ".join(regions), ", ".join(sectors), priority, basis, link, int(demo)))
+    # Separate mentions and source evidence from provider-supplied victim attribution.
+    # Only whitelisted publisher headlines are retained; never retain raw messages.
+    banks=bi.mentioned_banks(content)
+    signals=bi.threat_signals(content)
+    allowed_headline=src.kind=="cert-in" or (src.kind=="rss" and urlsplit(src.address).hostname in bi.HEADLINE_HOSTS)
+    title=bi.headline(public_title) if allowed_headline and public_title else ""
+    evidence=("Security advisory" if src.kind=="cert-in" else
+              bi.OFFICIAL_FEEDS.get(src.address,"Public news report") if src.kind=="rss" else
+              "Provider claim" if src.kind in API_SOURCE_KINDS else
+              "Synthetic example" if demo else "Unverified public report")
+    c.execute("INSERT OR REPLACE INTO report_meta VALUES(?,?,?,?,?)",
+              (key,title,", ".join(banks),", ".join(signals),evidence))
     tokens = watched_tokens(content,rules)
     if organization:
         tokens.add(organization)
@@ -1013,7 +1084,7 @@ def configuration():
     try: raw=path.read_text(encoding="utf-8-sig")
     except OSError: raw=""
     rules=load_rules()
-    return {"sources":raw,"rules":rules,"revision":digest(raw+json.dumps(rules,sort_keys=True,ensure_ascii=False))}
+    return {"sources":raw,"rules":rules,"recommended_sources":bi.recommended_source_lines(),"revision":digest(raw+json.dumps(rules,sort_keys=True,ensure_ascii=False))}
 
 def save_configuration(payload):
     if not isinstance(payload,dict): raise ValueError("Invalid configuration.")
@@ -1058,6 +1129,16 @@ def scan(automatic=False):
         for src in sources:
             if src.kind == "socradar" and automatic and not enabled(settings, "SOCRADAR_AUTOMATIC"):
                 continue
+            if automatic and (src.kind=="cert-in" or src.address in bi.OFFICIAL_FEEDS or src.address in {r[2] for r in bi.RECOMMENDED_SOURCES}):
+                with connect() as c:
+                    previous=c.execute("SELECT checked FROM health WHERE source_key=?", (src.key,)).fetchone()
+                if previous:
+                    try:
+                        delay=900 if src.kind=="cert-in" else 300
+                        if (dt.datetime.now(UTC)-dt.datetime.fromisoformat(previous["checked"])).total_seconds()<delay:
+                            continue
+                    except (ValueError,TypeError):
+                        pass
             with connect() as c:
                 old = c.execute("SELECT cursor FROM health WHERE source_key=?", (src.key,)).fetchone()
                 cursor = old["cursor"] if old else 0
@@ -1078,7 +1159,7 @@ def scan(automatic=False):
                 else:
                     rows, cache = fetch_feed(src,rules)
                 with connect() as c:
-                    if src.kind in ("rss","onion-rss"):
+                    if src.kind in ("rss","onion-rss","cert-in"):
                         count,changed=store_feed(c,src,rows,cache,rules)
                     else:
                         count,changed=process_rows(c,src,rows,rules)
@@ -1149,16 +1230,25 @@ def query_events(params):
     if not include_demo:
         clauses.append("demo=0")
     if q:
-        clauses.append("instr(lower(source || ' ' || categories || ' ' || regions || ' ' || sectors || ' ' || coalesce(attribution.victim,'') || ' ' || coalesce(attribution.actor,'')), ?) > 0")
-        values.append(q)
+        clauses.append("instr(lower(source || ' ' || categories || ' ' || regions || ' ' || sectors || ' ' || coalesce(attribution.victim,'') || ' ' || coalesce(attribution.actor,'') || ' ' || coalesce(report_meta.headline,'') || ' ' || coalesce(report_meta.institutions,'') || ' ' || coalesce(report_meta.signals,'') || ' ' || coalesce(report_meta.evidence_type,'')), ?) > 0")
+        bank_alias=bi.search_bank_name(q)
+        if bank_alias and bank_alias.casefold()!=q:
+            clauses[-1]="("+clauses[-1]+" OR instr(lower(coalesce(report_meta.institutions,'')), ?) > 0)"
+            values.extend((q,bank_alias.casefold()))
+        else:
+            values.append(q)
     if category:
         clauses.append("instr(categories, ?) > 0")
         values.append(category)
+    signal=params.get("signal",[""])[0]
+    if signal in bi.SIGNALS:
+        clauses.append("instr(coalesce(report_meta.signals,''), ?) > 0")
+        values.append(signal)
     if kind:
         clauses.append("kind = ?")
         values.append(kind)
     with connect() as c:
-        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor,coalesce(provider_refs.victim_url,'') AS victim_url,coalesce(provider_refs.group_url,'') AS group_url FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key LEFT JOIN provider_refs ON events.key=provider_refs.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor,coalesce(provider_refs.victim_url,'') AS victim_url,coalesce(provider_refs.group_url,'') AS group_url,coalesce(report_meta.headline,'') AS headline,coalesce(report_meta.institutions,'') AS institutions,coalesce(report_meta.signals,'') AS signals,coalesce(report_meta.evidence_type,'') AS evidence_type FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key LEFT JOIN provider_refs ON events.key=provider_refs.event_key LEFT JOIN report_meta ON events.key=report_meta.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
     for row in rows:
         row["research_url"],row["research_label"]=research_reference(row["actor"])
         row["victim_url"]=provider_reference(row["victim_url"],row["kind"],"victim") if row["victim"] and not row["demo"] else ""
@@ -1180,7 +1270,8 @@ def dashboard(params):
     groups=groups_for(events)
     return {"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
-            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","telegram","onion-rss","ransomware-live","socradar","demo")},
+            "signal_counts":{name:sum(name in e["signals"].split(", ") for e in events) for name in bi.SIGNALS},
+            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","cert-in","telegram","onion-rss","ransomware-live","socradar","demo")},
             "health":health, "state":state, "telegram_live":tg,"groups":groups[:1000],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
 
 def csv_value(value):
@@ -1226,10 +1317,10 @@ class Handler(BaseHTTPRequestHandler):
                 out = io.StringIO()
                 writer = csv.writer(out)
                 fields = ("source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo","victim","actor","research_url","research_label","victim_url","group_url")
-                writer.writerow((*fields,"incident_id"))
+                writer.writerow((*fields,"incident_id","headline","institutions","signals","evidence_type"))
                 for g in groups_for(query_events(params)):
                     for row in g["members"]:
-                        writer.writerow([csv_value(row[k]) for k in fields]+[g["id"]])
+                        writer.writerow([csv_value(row[k]) for k in fields]+[g["id"]]+[csv_value(row[k]) for k in ("headline","institutions","signals","evidence_type")])
                 # Onion and Telegram links are report references only.
                 return self.reply(200, out.getvalue().encode("utf-8-sig"),"text/csv; charset=utf-8",
                                   {"Content-Disposition":'attachment; filename="india-threat-matches.csv"'})
