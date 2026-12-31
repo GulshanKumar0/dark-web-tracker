@@ -32,6 +32,7 @@ jobs:
         run: python -m unittest discover -v
       - name: Install browser smoke test dependencies
         run: |
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'icw-playwright'
           python -m pip install playwright
           python -m playwright install chromium
       - name: Package the dashboard
@@ -39,6 +40,7 @@ jobs:
       - name: Smoke test packaged dashboard without network collection
         shell: pwsh
         run: |
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'icw-playwright'
           $env:WATCH_NO_BROWSER = '1'
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'IndiaCyberWatch-smoketest'
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
