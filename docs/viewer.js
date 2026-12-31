@@ -21,7 +21,7 @@ function initAccordions(){
 initAccordions();
 
 const platform = {"rss":"Public RSS","cert-in":"CERT-In","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
-const categories=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
+const categories=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat","Exam paper leak"];
 const required=["source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo"];
 let entries=[];
 function parseCsv(input){
