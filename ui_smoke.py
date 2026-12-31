@@ -36,6 +36,14 @@ def check(base_url: str):
                     assert panel.get_attribute("open") is not None, panel_id
                     panel.locator("summary").click()
                     assert panel.get_attribute("open") is None, panel_id
+                local.locator("#monitoring summary").click()
+                expect(local.locator("#exam-search")).to_be_disabled()
+                expect(local.locator("#exam-query option").first).to_be_attached()
+                expect(local.locator("#tg-public-watch")).to_be_visible()
+                local.locator("#exam-filter").click()
+                expect(local.locator("#category")).to_have_value("Exam paper leak")
+                local.locator("#category").select_option("")
+                local.locator("#monitoring summary").click()
                 local.locator("#source-health summary").click()
                 expect(local.locator("#source-health")).to_have_attribute("open", "")
                 # Native details toggle fires asynchronously; let the listener
@@ -61,6 +69,11 @@ def check(base_url: str):
                 viewer = browser.new_page(viewport={"width": 1440, "height": 1000})
                 viewer.on("pageerror", lambda error: errors.append(str(error)))
                 viewer.goto(f"http://127.0.0.1:{server.server_port}/")
+                expect(viewer.locator(".top-right a")).to_have_count(1)
+                expect(viewer.locator(".top-right a")).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.7.0/IndiaCyberWatch.7z")
+                assert viewer.get_by_text("Download full source code",exact=True).count()==0
+                viewer.locator("#category").select_option("Exam paper leak")
+                viewer.locator("#category").select_option("")
                 for panel_id in ("monitor-guide", "setup-guide", "privacy-guide"):
                     panel = viewer.locator("#" + panel_id)
                     assert panel.get_attribute("open") is None, panel_id

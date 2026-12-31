@@ -31,6 +31,8 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit, parse_qs, parse_qsl
 from xml.etree import ElementTree as ET
 import banking_intel as bi
+import exam_intel as ei
+import queue
 
 ASSETS = Path(__file__).resolve().parent
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -46,7 +48,8 @@ TG_STOP = threading.Event()
 TG_LOCK = threading.Lock()
 TG_THREAD = None
 TG_LOGIN = None
-TG_STATE = {"active": False, "status": "Stopped", "channels": 0, "received": 0, "added": 0}
+TG_STATE = {"active": False, "status": "Stopped", "channels": 0, "received": 0, "added": 0, "search_status": "Ready for a public-post search", "search_busy": False, "search_added": 0, "watch_public": False, "discovered": 0}
+TG_SEARCH = queue.Queue(maxsize=1)
 FEED_STOP = threading.Event()
 FEED_THREAD = None
 OFFLINE = False
@@ -88,6 +91,7 @@ CONFIG_KEYS = set(PUBLIC_DEFAULTS) | SECRET_KEYS
 CONFIG_LOCK = threading.RLock()
 API_SOURCE_KINDS = {"ransomware-live", "socradar"}
 CATEGORIES = {
+    ei.CATEGORY: r"(?!)",
     "Ransomware": r"\bransomware\b|\bransom\s+attack\b|\bdouble extortion\b|रैनसमवेयर",
     "Data breach": r"\bdata\s+(?:breach|leak|exposure|theft)\b|\b(?:breached|exposed|leaked)\s+(?:database|records|data)\b|\b(?:customer\s+)?(?:records|data|database)\s+(?:(?:were|was|are)\s+)?(?:breached|exposed|leaked|stolen)\b|डेटा\s*लीक",
     "Financial fraud": r"\b(?:fraud|phishing|smishing|vishing|scam|upi fraud|banking trojan)\b|धोखाधड़ी|फर्जीवाड़ा",
@@ -207,6 +211,11 @@ def classify(text, scope, rules=None):
     matches = [k for k, v in CATEGORIES.items() if k in extra_categories or re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
     banks = bi.mentioned_banks(text)
     regions = [k for k, v in INDIA.items() if re.search(v, text, re.I)]
+    exam = ei.match(text, scope, bool(regions))
+    if exam and ei.CATEGORY not in matches:
+        matches.append(ei.CATEGORY)
+    if exam and not regions:
+        regions.append("Indian examination")
     if banks and not regions:
         regions.append("India banking institution")
     if any(literal_match(text,p) for p in rules["regions"]):
@@ -214,7 +223,9 @@ def classify(text, scope, rules=None):
     if not matches or not (regions or scope == "india"):
         return None
     sectors = [k for k, v in SECTORS.items() if (k == "Finance" and banks) or re.search(v, text, re.I)] or ["Unspecified"]
-    priority = "High" if "Ransomware" in matches or "Data breach" in matches or any(x in signals for x in ("Financial theft","Unauthorised transactions")) else "Review"
+    if exam and "Education" not in sectors:
+        sectors = [x for x in sectors if x != "Unspecified"] + ["Education"]
+    priority = "High" if (exam and exam["priority"] == "High") or "Ransomware" in matches or "Data breach" in matches or any(x in signals for x in ("Financial theft","Unauthorised transactions")) else "Review"
     return matches, regions or ["India-focused source"], sectors, priority, "Keyword match" if regions else "Source scope"
 
 def validated_address(kind, address):
@@ -688,14 +699,14 @@ def public_host(host):
             raise ValueError("Private or reserved addresses are not supported.")
 
 def rules_revision(src, rules):
-    return digest(json.dumps([bi.ENGINE_REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
+    return digest(json.dumps([bi.ENGINE_REVISION,ei.REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
 
 def fetch_feed(src, rules=None):
     rules=load_rules() if rules is None else rules
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.6","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/1.7","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
@@ -830,6 +841,10 @@ def record(c, src, ident, content, link, published, organization="", attribution
     if not result:
         return 0
     cats, regions, sectors, priority, basis = result
+    exam=ei.match(content,src.scope,any(re.search(v,content,re.I) for v in INDIA.values()))
+    # Never expose links to suspected sellers or unreviewed paper-file offers.
+    if exam and src.kind=="telegram" and not exam["reference_ok"]:
+        link=""
     key = digest(src.key+"|"+str(ident))
     cur = c.execute("""INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (key, src.key, src.label, src.kind, published or "", now(), ", ".join(cats),
@@ -844,6 +859,9 @@ def record(c, src, ident, content, link, published, organization="", attribution
               bi.OFFICIAL_FEEDS.get(src.address,"Public news report") if src.kind=="rss" else
               "Provider claim" if src.kind in API_SOURCE_KINDS else
               "Synthetic example" if demo else "Unverified public report")
+    if exam:
+        title="Exam integrity: " + " / ".join(exam["exams"]) + " — " + exam["status"]
+        evidence="Unverified exam report: " + exam["status"]
     c.execute("INSERT OR REPLACE INTO report_meta VALUES(?,?,?,?,?)",
               (key,title,", ".join(banks),", ".join(signals),evidence))
     tokens = watched_tokens(content,rules)
@@ -974,20 +992,101 @@ def telegram_row(src,msg):
     return (str(msg.id),clean_text(msg.message),f"https://t.me/{src.address}/{msg.id}",
             msg.date.astimezone(UTC).isoformat(timespec="seconds") if msg.date else "")
 
+async def global_exam_search(client, query):
+    """Manual Telegram public-post search. A quota check precedes every request.
+    Never pass allow_paid_stars, join chats, fetch media or read private conversations.
+    """
+    from telethon.tl import functions, types
+    check=getattr(functions.channels,"CheckSearchPostsFloodRequest",None)
+    search=getattr(functions.channels,"SearchPostsRequest",None)
+    if not check or not search:
+        raise ValueError("Update Telethon to a version supporting public-post search.")
+    quota=await client(check(query=query))
+    if not (getattr(quota,"query_is_free",False) or getattr(quota,"remains",0)>0):
+        raise ValueError("Telegram free search quota unavailable; no Stars spent. Try again later.")
+    result=await client(search(query=query,offset_rate=0,offset_peer=types.InputPeerEmpty(),offset_id=0,limit=50))
+    chats={chat.id:chat for chat in result.chats if isinstance(chat,types.Channel) and getattr(chat,"broadcast",False)
+           and getattr(chat,"username",None) and not getattr(chat,"restricted",False)}
+    added=0
+    rules=load_rules()
+    with connect() as c:
+        for msg in result.messages:
+            if TG_STOP.is_set(): break
+            peer=getattr(msg,"peer_id",None)
+            chat=chats.get(getattr(peer,"channel_id",None))
+            if chat is None or not getattr(msg,"message",None) or not getattr(msg,"id",None): continue
+            content=clean_text(msg.message)
+            exam=ei.match(content)
+            if not exam: continue
+            try: username=validated_address("telegram",chat.username)
+            except ValueError: continue
+            # Reuse configured source identity to avoid a second record for the same post.
+            src=next((s for s in configured_telegram() if s.address==username),None) or Source("telegram","Public Telegram search",username,"global")
+            row=telegram_row(src,msg)
+            # Do not expose a new seller channel's name or reference in findings.
+            if not exam["reference_ok"]:
+                src=Source("telegram","Public Telegram search (reference withheld)",username,"global")
+            n,_=process_rows(c,src,[row],rules)
+            added+=n
+    return added
+
+def request_exam_search(query):
+    if OFFLINE: raise ValueError("Offline mode: public search disabled.")
+    if query not in ei.QUERIES: raise ValueError("Choose an exam-integrity search phrase.")
+    if not TG_THREAD or not TG_THREAD.is_alive() or TG_STOP.is_set():
+        raise ValueError("Start Telegram live and sign in first.")
+    with STATUS_LOCK:
+        if TG_STATE["search_busy"]: raise ValueError("A public search is already in progress.")
+        TG_STATE.update(search_busy=True,search_status="Search queued",search_added=0)
+    try: TG_SEARCH.put_nowait(query)
+    except queue.Full:
+        set_tg_status(search_busy=False,search_status="Search already queued")
+        raise ValueError("A public search is already queued.")
+
+async def service_exam_search(client):
+    try: query=TG_SEARCH.get_nowait()
+    except queue.Empty: return
+    try:
+        set_tg_status(search_status="Searching public posts")
+        added=await asyncio.wait_for(global_exam_search(client,query),timeout=45)
+        set_tg_status(search_status=f"Search finished: {added} new candidate reports",search_added=added)
+        with STATUS_LOCK: TG_STATE["added"]+=added
+    except ValueError as e:
+        set_tg_status(search_status=str(e))
+    except Exception:
+        set_tg_status(search_status="Telegram search unavailable or rate-limited; no paid search authorized")
+    finally:
+        set_tg_status(search_busy=False)
+        TG_SEARCH.task_done()
+
 async def live_telegram():
     from telethon import events, utils
     from telethon.tl.types import Channel
     client=tg_client()
     active={}
+    discovered=set()
     async def on_message(event):
+        if TG_STOP.is_set() or not event.message.message:
+            return
         src=active.get(event.chat_id)
-        if not src or TG_STOP.is_set() or not event.message.message:
-            return
-        # A removed source is no longer processed, even between refreshes.
+        # A removed source is no longer processed as a configured feed.
         current={s.key:s for s in configured_telegram()}
-        src=current.get(src.key)
+        src=current.get(src.key) if src else None
         if not src:
-            return
+            if not TG_STATE.get("watch_public",False) or not ei.match(clean_text(event.message.message)):
+                return
+            # Opt-in: only a public, unrestricted broadcast channel already delivering
+            # account updates. No DMs, private chats, groups or automatic joining.
+            try:
+                chat=await event.get_chat()
+                if not isinstance(chat,Channel) or not getattr(chat,"broadcast",False) or getattr(chat,"restricted",False) or getattr(chat,"left",False):
+                    return
+                username=validated_address("telegram",chat.username or "")
+            except (AttributeError,ValueError):
+                return
+            src=Source("telegram","Public Telegram live",username,"global")
+            discovered.add(event.chat_id)
+            set_tg_status(discovered=len(discovered))
         try:
             with connect() as c:
                 added,_=process_rows(c,src,[telegram_row(src,event.message)],load_rules())
@@ -1034,11 +1133,12 @@ async def live_telegram():
                     with connect() as c:
                         c.execute("INSERT INTO health VALUES(?,?,?,?,?,?,0) ON CONFLICT(source_key) DO UPDATE SET checked=excluded.checked,status=excluded.status,detail=excluded.detail",
                                   (src.key,src.label,src.kind,now(),"Error",type(e).__name__+": source unavailable"))
-            set_tg_status(status="Listening" if active else "No eligible channels",channels=len(active))
+            set_tg_status(status="Listening" if active else "Public search ready (no configured channels)",channels=len(active))
             # Joined public channels send live updates; authorized public non-member feeds
             # can still be checked in the periodic bounded catch-up. Never auto-join.
             for _ in range(60):
                 if TG_STOP.is_set() or not client.is_connected(): break
+                await service_exam_search(client)
                 await asyncio.sleep(0.5)
     finally:
         await client.disconnect()
@@ -1056,22 +1156,24 @@ def telegram_worker():
                 set_tg_status(status="Disconnected; retrying in 30 seconds",channels=0)
                 TG_STOP.wait(30)
     finally:
-        set_tg_status(active=False,channels=0,status="Stopped" if TG_STOP.is_set() else "Check Telegram credentials and sign-in")
+        while not TG_SEARCH.empty():
+            try: TG_SEARCH.get_nowait(); TG_SEARCH.task_done()
+            except queue.Empty: break
+        set_tg_status(active=False,channels=0,search_busy=False,search_status="Ready for a public-post search",status="Stopped" if TG_STOP.is_set() else "Check Telegram credentials and sign-in")
         TG_LOCK.release()
 
-def start_telegram_live():
+def start_telegram_live(watch_public=False):
     global TG_THREAD
     if OFFLINE: raise ValueError("Offline mode: background monitoring is disabled.")
     if TG_THREAD and TG_THREAD.is_alive(): return
     settings=get_settings()
     if not settings.get("TELEGRAM_API_ID") or not settings.get("TELEGRAM_API_HASH"):
         raise ValueError("Save Telegram API ID and hash first.")
-    if not configured_telegram(): raise ValueError("Add an authorized public Telegram reporting channel first.")
     if not TG_LOCK.acquire(blocking=False): raise ValueError("Wait for Telegram scanning or sign-in to finish.")
     if TG_LOGIN is not None and TG_LOGIN.poll() is None:
         TG_LOCK.release(); raise ValueError("Finish Telegram sign-in first.")
     TG_STOP.clear()
-    set_tg_status(active=True,status="Connecting",channels=0,received=0,added=0)
+    set_tg_status(active=True,status="Connecting",channels=0,received=0,added=0,search_busy=False,search_status="Ready for a public-post search",search_added=0,watch_public=watch_public,discovered=0)
     TG_THREAD=threading.Thread(target=telegram_worker,daemon=True)
     TG_THREAD.start()
 
@@ -1272,7 +1374,7 @@ def dashboard(params):
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
             "signal_counts":{name:sum(name in e["signals"].split(", ") for e in events) for name in bi.SIGNALS},
             "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","cert-in","telegram","onion-rss","ransomware-live","socradar","demo")},
-            "health":health, "state":state, "telegram_live":tg,"groups":groups[:1000],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
+            "health":health, "state":state, "telegram_live":tg,"exam_queries":ei.QUERIES,"groups":groups[:1000],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
 
 def csv_value(value):
     v = str(value or "")
@@ -1342,7 +1444,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path=="/api/configuration":
                     return self.reply(200,save_configuration(payload))
                 action=payload.get("action")
-                if action=="telegram-start": start_telegram_live()
+                if action=="telegram-start": start_telegram_live(payload.get("watch_public") is True)
+                elif action=="exam-search": request_exam_search(payload.get("query"))
                 elif action=="telegram-stop":
                     TG_STOP.set()
                     if TG_STATE["active"]: set_tg_status(status="Stopping")
