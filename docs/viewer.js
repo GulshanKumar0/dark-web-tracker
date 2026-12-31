@@ -1,5 +1,25 @@
 "use strict";
 const $ = id => document.getElementById(id);
+// Remember only panel open/closed preferences, never settings, reports or credentials.
+function initAccordions(){
+  const panels=[...document.querySelectorAll("details[data-remember]")];
+  for(const panel of panels){
+    const key="icw:viewer:panel:"+panel.id;
+    try{panel.open=localStorage.getItem(key)==="1";}catch{}
+    panel.addEventListener("toggle",()=>{try{localStorage.setItem(key,panel.open?"1":"0");}catch{}});
+  }
+  function revealSection(){
+    const panel=panels.find(p=>location.hash==="#"+p.id);
+    if(panel){panel.open=true;panel.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});}
+  }
+  for(const link of document.querySelectorAll('a[href^="#"]')){
+    link.addEventListener("click",()=>{const panel=panels.find(p=>link.getAttribute("href")==="#"+p.id);if(panel)panel.open=true;});
+  }
+  window.addEventListener("hashchange",revealSection);
+  if(location.hash)revealSection();
+}
+initAccordions();
+
 const platform = {"rss":"Public RSS","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
 const categories=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat"];
 const required=["source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo"];
@@ -126,7 +146,7 @@ $("file").addEventListener("change",async()=>{
   $("file").value="";
 });
 $("demo").addEventListener("click",()=>{
-  const now=new Date().toISOString();entries=[["Ransomware","Assam","Government","High"],["Financial fraud","India","Finance","Review"],["Data breach","Delhi NCR","Education","High"],["Malware","Maharashtra","Healthcare","Review"],["Cyber threat","India","Critical infrastructure","Review"]].map(([categories,regions,sectors,priority])=>({source:"Synthetic example",kind:"demo",published:now,seen:now,categories,regions,sectors,priority,basis:"Demonstration only",link:"",demo:"1",victim:categories==="Ransomware"?"Synthetic Example Ltd":"",actor:categories==="Ransomware"?"Synthetic group":""}));$("last").textContent="Synthetic demo — not real threat reports";$("file-name").textContent="";$("import-error").textContent="";render();
+  $("q").value="";$("category").value="";$("kind").value="";$("days").value="0";const now=new Date().toISOString();entries=[["Ransomware","Assam","Government","High"],["Financial fraud","India","Finance","Review"],["Data breach","Delhi NCR","Education","High"],["Malware","Maharashtra","Healthcare","Review"],["Cyber threat","India","Critical infrastructure","Review"]].map(([categories,regions,sectors,priority])=>({source:"Synthetic example",kind:"demo",published:now,seen:now,categories,regions,sectors,priority,basis:"Demonstration only",link:"",demo:"1",victim:categories==="Ransomware"?"Synthetic Example Ltd":"",actor:categories==="Ransomware"?"Synthetic group":""}));$("last").textContent="Synthetic demo — not real threat reports";$("file-name").textContent="";$("import-error").textContent="";render();
 });
 $("clear").addEventListener("click",()=>{entries=[];$("last").textContent="No report loaded";$("file-name").textContent="";$("import-error").textContent="";render();});
 for(const id of ["q","category","kind","days"])$(id).addEventListener(id==="q"?"input":"change",render);

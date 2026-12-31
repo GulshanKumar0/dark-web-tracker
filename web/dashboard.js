@@ -1,5 +1,25 @@
 "use strict";
 const $ = id => document.getElementById(id);
+// Remember only panel open/closed preferences, never settings, reports or credentials.
+function initAccordions(){
+  const panels=[...document.querySelectorAll("details[data-remember]")];
+  for(const panel of panels){
+    const key="icw:local:panel:"+panel.id;
+    try{panel.open=localStorage.getItem(key)==="1";}catch{}
+    panel.addEventListener("toggle",()=>{try{localStorage.setItem(key,panel.open?"1":"0");}catch{}});
+  }
+  function revealSection(){
+    const panel=panels.find(p=>location.hash==="#"+p.id);
+    if(panel){panel.open=true;panel.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});}
+  }
+  for(const link of document.querySelectorAll('a[href^="#"]')){
+    link.addEventListener("click",()=>{const panel=panels.find(p=>link.getAttribute("href")==="#"+p.id);if(panel)panel.open=true;});
+  }
+  window.addEventListener("hashchange",revealSection);
+  if(location.hash)revealSection();
+}
+initAccordions();
+
 const platform = {"rss":"Public RSS","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
 let generation=0;
 const params=()=>new URLSearchParams({q:$("q").value,category:$("category").value,kind:$("kind").value,days:$("days").value,demo:$("demo").checked?"1":"0"});
@@ -104,12 +124,21 @@ function render(d){
   $("tg-start").disabled=tg.active;$("tg-stop").disabled=!tg.active;
   $("schedule-status").textContent=d.state.interval?"Every "+d.state.interval+" sec":"Stopped";
   $("schedule-status").className="pill "+(d.state.interval?"ok":"pending");$("schedule-start").disabled=!!d.state.interval;$("schedule-stop").disabled=!d.state.interval;
+  // Summaries are visible and updated even while their accordion is collapsed.
+  const active=(tg.active?1:0)+(d.state.interval?1:0);
+  statusPill("monitor-summary",active>0,active?active+" of 2 active":"Stopped");
+  const online=d.health.filter(h=>h.status==="OK").length, errors=d.health.filter(h=>h.status==="Error").length;
+  const issues=errors+d.config_errors.length+(d.state.error?1:0);
+  statusPill("sources-summary",d.health.length>0,d.health.length+" configured");
+  const summary=$("health-summary");
+  summary.textContent=issues?online+" online · "+issues+" issue"+(issues===1?"":"s"):online+" online · "+(d.health.length-online)+" pending";
+  summary.className="pill "+(issues?"error":d.health.length>0&&online===d.health.length?"ok":"pending");
   $("health").replaceChildren();
   if(!d.health.length)empty($("health"),5,"No approved sources configured.");
   for(const h of d.health){const row=document.createElement("tr");cell(row,h.source);cell(row,platform[h.kind]||h.kind);badge(cell(row,""),h.status);cell(row,fmt(h.checked));cell(row,h.detail);$("health").append(row);}
   $("errors").textContent=[...new Set([d.state.error,...d.config_errors].filter(Boolean))].join("\n");
 }
-async function refresh(){const g=++generation;const args=params();$("export").href="/export.csv?"+args;try{const r=await fetch("/api/dashboard?"+args);if(!r.ok)throw Error("Dashboard unavailable");const data=await r.json();if(g===generation)render(data);}catch(e){if(g===generation)$("activity").textContent="Cannot connect";}}
+async function refresh(){const g=++generation;const args=params();$("export").href="/export.csv?"+args;try{const r=await fetch("/api/dashboard?"+args);if(!r.ok)throw Error("Dashboard unavailable");const data=await r.json();if(g===generation)render(data);}catch(e){if(g===generation){$("activity").textContent="Cannot connect";const h=$("health-summary");h.textContent="Connection unavailable";h.className="pill error";}}}
 $("scan").addEventListener("click",async()=>{try{$("scan").disabled=true;$("activity").textContent="Scan requested…";const r=await fetch("/api/scan",{method:"POST",headers:{"X-Watch-Action":"scan"}});if(!r.ok)throw Error("Scan unavailable");setTimeout(refresh,500);}catch{$("activity").textContent="Scan request failed";$("scan").disabled=false;}});
 $("edit-sources").addEventListener("click",async()=>{try{const r=await fetch("/api/open-sources",{method:"POST",headers:{"X-Watch-Action":"scan"}});const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to open sources");$("activity").textContent="Sources opened";}catch(e){$("errors").textContent=e.message;}});
 for(const id of ["q","category","kind","days","demo"])$(id).addEventListener(id==="q"?"input":"change",refresh);
@@ -127,10 +156,12 @@ function fillSettings(data){
   statusPill("socradar-key-status",data.configured.SOCRADAR_API_KEY,data.configured.SOCRADAR_API_KEY?"Key saved":"No key");
   const tele=data.configured.TELEGRAM_API_HASH&&!!data.values.TELEGRAM_API_ID;
   statusPill("telegram-key-status",tele,data.telegram_session?"Session saved":tele?"Keys saved":"Not configured");
+  const count=Number(!!data.configured.RANSOMWARE_LIVE_API_KEY)+Number(!!data.configured.SOCRADAR_API_KEY)+Number(!!tele);
+  statusPill("api-summary",count===3,count+" / 3 credentials configured");
   $("settings-path").textContent="Local file: "+data.config_path;
   $("settings-overrides").textContent=data.environment_overrides.length?"System environment overrides: "+data.environment_overrides.join(", "):"Stored keys are not displayed again.";
 }
-async function loadSettings(){try{const r=await fetch("/api/settings");if(!r.ok)throw Error("Cannot read local settings.");fillSettings(await r.json());}catch(e){settingsMessage(e.message,false);}}
+async function loadSettings(){try{const r=await fetch("/api/settings");if(!r.ok)throw Error("Cannot read local settings.");fillSettings(await r.json());}catch(e){settingsMessage(e.message,false);$("api-summary").textContent="Settings unavailable";$("api-summary").className="pill error";}}
 $("settings-form").addEventListener("submit",async event=>{
   event.preventDefault();
   const values={},clear=[];

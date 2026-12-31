@@ -10,6 +10,8 @@ on:
       - 'sources.txt'
       - 'keywords.example.json'
       - 'test_watch.py'
+      - 'ui_smoke.py'
+      - 'docs/**'
       - '.github/workflows/windows-build.yml'
 
 permissions:
@@ -28,6 +30,10 @@ jobs:
         run: python -m pip install -r requirements.txt pyinstaller
       - name: Run tests
         run: python -m unittest discover -v
+      - name: Install browser smoke test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
       - name: Package the dashboard
         run: python -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --collect-submodules telethon --collect-data certifi app.py
       - name: Smoke test packaged dashboard without network collection
@@ -53,6 +59,9 @@ jobs:
               throw 'Run button was not found'
             }
             if ($html.Content -notmatch 'Reported victim' -or $html.Content -notmatch 'Claimed group' -or $html.Content -notmatch 'Defensive research' -or $html.Content -notmatch 'Group profile / reports' -or ($result.events | Where-Object { $_.victim -eq 'Synthetic Example Ltd' }).Count -ne 1) { throw 'Attribution columns unavailable' }
+            foreach ($id in @('monitoring','source-settings','api-settings','source-health')) {
+              if ($html.Content -notmatch ('<details[^>]*id="' + $id + '"[^>]*data-remember')) { throw "Missing collapsible section: $id" }
+            }
             $csv = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8789/export.csv?demo=1'
             if ($csv.Content -notmatch 'victim,actor,research_url,research_label,victim_url,group_url,incident_id') { throw 'Attribution CSV columns unavailable' }
             $settings = Invoke-RestMethod -Uri 'http://127.0.0.1:8789/api/settings'
@@ -77,6 +86,8 @@ jobs:
             if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'IndiaCyberWatch\sources.txt'))) {
               throw 'Packaged configuration was not created'
             }
+            python ui_smoke.py --base-url 'http://127.0.0.1:8789/'
+            if ($LASTEXITCODE -ne 0) { throw 'Browser UI regression test failed' }
           } finally {
             taskkill /PID $proc.Id /T /F 2>$null
           }
@@ -91,10 +102,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.4.0'
+          $tag = 'windows-v1.5.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.4 for Windows' --notes 'Adds clickable provider-hosted victim reports when available, group-profile references or local group report search, retains MITRE references, and exports the new reference fields. Existing local settings and database are preserved. Tested with synthetic responses; live account access requires your own settings.' 
+            gh release create $tag --target "$env:GITHUB_SHA" --title 'India Cyber Watch v1.5 for Windows' --notes 'Redesigns the local and GitHub dashboards with a professional SOC theme, compact remembered collapsible monitoring, sources, API settings and source health panels, live collapsed status summaries, responsive analytics and report tables. Keeps all v1.4 features. Existing local settings and database are preserved. Tested with synthetic responses; live account access requires your own settings.' 
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           }
           gh release upload $tag dist/IndiaCyberWatch.exe --clobber

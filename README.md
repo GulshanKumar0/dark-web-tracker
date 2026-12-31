@@ -44,6 +44,14 @@ TYPE | LABEL | ADDRESS | SCOPE
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
 
+## Upgrade to v1.5 (SOC dashboard redesign)
+
+1. Close your old application and download the [Windows executable](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.5.0/IndiaCyberWatch.exe) or [complete source ZIP](https://github.com/GulshanKumar0/dark-web-tracker/archive/refs/tags/windows-v1.5.0.zip).
+2. Run the updated EXE under the same Windows account. Existing database, source lists, keywords, Telegram session and local API settings are preserved; no API key re-entry is necessary if the original local workspace is intact.
+3. Threat metrics and analytics remain visible at the top. Click **Continuous monitoring**, **Sources & keywords**, **API settings** or **Source health** to expand/collapse that section. All four start closed on a fresh browser; the browser remembers the last open/closed state. Only these boolean preferences are stored in browser local storage. Actual monitoring, settings, API keys and database continue to be managed by the existing local Python application.
+4. Collapsed headers display real monitoring, source, credential configuration and health status. The Run button, live/scheduled controls, editable source lists, report/victim links, MITRE references, group report search and CSV export remain available.
+5. The [GitHub report viewer](https://gulshankumar0.github.io/dark-web-tracker/) shares the premium theme, retains CSV import and download links, and collapses the setup, monitoring guide and privacy sections. It remains read-only with respect to the monitoring application; no remote scans or live credentials are supported by the public viewer.
+
 ## Upgrade to v1.4 (report and group links)
 
 1. Close the old application, then download the new [Windows executable](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.4.0/IndiaCyberWatch.exe) or [source ZIP](https://github.com/GulshanKumar0/dark-web-tracker/archive/refs/tags/windows-v1.4.0.zip).
