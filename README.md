@@ -6,7 +6,7 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 ## Windows executable
 
-Download the [v1.7.1 Windows executable](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.7.1/IndiaCyberWatch.exe). Double-click `IndiaCyberWatch.exe` and enter the owner-provided startup password to start the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+Download [runme.exe (v1.8.0)](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.8.0/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
 
 The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
 
@@ -44,6 +44,16 @@ TYPE | LABEL | ADDRESS | SCOPE
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## Upgrade to v1.8.0
+
+- The new single Windows file is **runme.exe**. Startup uses the existing release-password verifier, then a local name prompt and animated welcome. The upper-right header displays the local operator; it is not a verified identity. Change it in Shared intelligence sources.
+- The original workspace, settings, local sources, Telegram session, and SQLite reports are retained. All stored dates are now the default, with region filters for all 28 states and 8 UTs, reset and pagination. Older stored regional labels are unchanged until a source report is reprocessed. Provider lookback and source availability still limit collection.
+- The [Admin panel](https://github.com/GulshanKumar0/india-cyber-watch-intelligence-db/issues) is linked next to the public viewer's EXE download button and uses the owner’s actual GitHub login. There is no separate admin password. The private repo is only for source metadata, not data dumps, credentials, personal information or report contents.
+- Owner must invite trusted GitHub collaborators. Each contributor installs the [official GitHub CLI](https://cli.github.com/), then runs `gh auth login --hostname github.com --web` in their own terminal. No GitHub token is bundled or requested by India Cyber Watch. GitHub CLI manages its own credentials. Personal private-repo collaborators have write access, so invite only trusted operators.
+- In **Shared intelligence sources**, submit a name, reporting URL or public Telegram username, and confirm authorization. A GitHub issue is created under the signed-in account. Pending sources are not monitored or automatically approved. The owner reviews them in the private issue queue and posts a new complete snapshot on registry issue #1 using the instructions in the private repository README. Clients accept only the latest unedited owner-authored snapshot and reject observed rollback. Collaborators may delete comments or cause stale results on new installations; this is intended for trusted collaborators, not adversarial multi-tenant administration.
+- Select **Enable & sync** once. When enabled the app refreshes the owner registry at Run/scheduled scans. Shared collection pauses if sync fails or the in-memory snapshot is older than an hour; local sources still work. Newly approved sources can be used by any invited, signed-in installation without redownloading the EXE. An author must post a newer full snapshot rather than editing old comments.
+- The reviewed `onion-report` and `web-report` types support public **text reporting indexes only**: one bounded page, same-origin report/advisory anchor text, no recursion, logins, downloads, seller/file offers, arbitrary forum crawling or JavaScript. Requires Tor for onion indexes. Candidate URLs are not assumed safe or valid feeds; only approve authorized reporting sources. Content is classified transiently and retained as defensive tags and vetted report references, not raw text. All shared sources require explicit report-level India relevance.
 
 ## Upgrade to v1.7.1 (examination integrity and direct password-protected EXE)
 
@@ -125,7 +135,7 @@ python app.py --telegram-login
 python app.py
 ```
 
-With the Windows executable, substitute `.\IndiaCyberWatch.exe --telegram-login` and `.\IndiaCyberWatch.exe` for the Python commands above (from the folder containing the executable). Enter Telegram authentication information only in your local terminal. Do not put keys in sources.txt or GitHub. The login creates a sensitive local session under data/; protect it. The initial scan checks up to 200 recent messages per configured channel. Later scans process up to 200 newer messages in order. Not every historical message is collected, and edited/deleted posts are not synchronized. Telegram rate limits and availability apply.
+With the Windows executable, substitute `.\runme.exe --telegram-login` and `.\runme.exe` for the Python commands above (from the folder containing the executable). Enter Telegram authentication information only in your local terminal. Do not put keys in sources.txt or GitHub. The login creates a sensitive local session under data/; protect it. The initial scan checks up to 200 recent messages per configured channel. Later scans process up to 200 newer messages in order. Not every historical message is collected, and edited/deleted posts are not synchronized. Telegram rate limits and availability apply.
 
 Do not configure channels that trade stolen data, distribute malicious files, or contain private user information. The dashboard extracts only matching category/region/sector tags and direct public post references.
 

@@ -6,6 +6,11 @@ on:
     branches: [main]
     paths:
       - 'app.py'
+      - 'shared_registry.py'
+      - 'india_geo.py'
+      - 'report_index.py'
+      - 'operator_identity.py'
+      - 'test_v18.py'
       - 'banking_intel.py'
       - 'exam_intel.py'
       - 'test_exam_intel.py'
@@ -48,7 +53,7 @@ jobs:
           ICW_RELEASE_PASSWORD: ${{ secrets.ICW_RELEASE_PASSWORD }}
         run: python package_release.py
       - name: Package the dashboard
-        run: python -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --add-data "build/startup-lock.json;." --collect-submodules telethon --collect-data certifi app.py
+        run: python -m PyInstaller --clean --noconfirm --onefile --name runme --add-data "web;web" --add-data "sources.txt;." --add-data "build/startup-lock.json;." --collect-submodules telethon --collect-data certifi app.py
       - name: Smoke test password-protected dashboard and existing settings
         shell: pwsh
         env:
@@ -60,7 +65,7 @@ jobs:
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
           function Start-LockedDashboard([string]$password) {
             $psi = [System.Diagnostics.ProcessStartInfo]::new()
-            $psi.FileName = Join-Path (Get-Location) 'dist\IndiaCyberWatch.exe'
+            $psi.FileName = Join-Path (Get-Location) 'dist\runme.exe'
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
             $psi.RedirectStandardInput = $true
@@ -146,7 +151,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: IndiaCyberWatch-Windows
-          path: dist/IndiaCyberWatch.exe
+          path: dist/runme.exe
           if-no-files-found: error
       - name: Publish Windows executable
         if: github.ref == 'refs/heads/main'
@@ -154,12 +159,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.7.1'
+          $tag = 'windows-v1.8.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag dist/IndiaCyberWatch.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.7.1 for Windows' --notes 'Single Windows EXE. Double-click, enter the owner-provided startup password and the dashboard opens. No archive or extra extraction software required. Existing Telegram and Ransomware.live API settings, session files, and report database remain in the existing local workspace. All v1.7 examination intelligence features are retained. Startup password protection is a local access check, not DRM or an encrypted download.'
+            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.8.0 for Windows' --notes 'Single runme.exe. Password prompt, personalized name and welcome animation, all stored dates and all state/UT relevance, owner-reviewed private GitHub source registry. Shared sources require an invited GitHub account and official GitHub CLI sign-in. Only authorized reporting metadata from approved indexes/feeds; no arbitrary crawling. Existing local credentials, Telegram session, reports and settings remain in the existing workspace. Startup lock is not DRM.'
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
-            gh release upload $tag dist/IndiaCyberWatch.exe --clobber
+            gh release upload $tag dist/runme.exe --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed' }
           }

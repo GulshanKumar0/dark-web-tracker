@@ -33,6 +33,10 @@ from xml.etree import ElementTree as ET
 import banking_intel as bi
 import exam_intel as ei
 import startup_lock
+import shared_registry as registry
+import india_geo as geo
+import report_index
+import operator_identity
 import queue
 
 ASSETS = Path(__file__).resolve().parent
@@ -54,6 +58,8 @@ TG_SEARCH = queue.Queue(maxsize=1)
 FEED_STOP = threading.Event()
 FEED_THREAD = None
 OFFLINE = False
+OPERATOR = "Local operator"
+REPORT_INDEX_KINDS = {"onion-report","web-report"}
 
 def initialize_workspace():
     """Keep writable configuration and local data outside a packaged executable."""
@@ -100,20 +106,12 @@ CATEGORIES = {
     "Cyber threat": r"\b(?:cyber[\s-]*(?:attack[s]?|incident[s]?|threat[s]?|breach|heist)|cybersecurity\s+(?:incident[s]?|breach|attack[s]?|alert[s]?)|cyber\s+security\s+(?:incident[s]?|breach|attack[s]?)|ddos|cyber espionage|security incident|zero-day|unauthori[sz]ed access|compromised\s+(?:systems?|infrastructure)|ai[\s-]*driven\s+attacks?|threat actors?\s+exploiting|abuse\s+of\s+business\s+payment\s+workflows)\b|साइबर\s*हमल",
 }
 INDIA = {
-    "India": r"\bindia(?:n|ns)?\b|भारत|भारतीय|\bCERT[- ]?In\b|\bNCIIPC\b",
-    "Delhi NCR": r"\b(?:new delhi|delhi|noida|gurugram|gurgaon)\b",
-    "Assam": r"\b(?:assam|guwahati)\b",
-    "Bihar": r"\b(?:bihar|patna)\b",
-    "Maharashtra": r"\b(?:maharashtra|mumbai|pune)\b",
-    "Karnataka": r"\b(?:karnataka|bengaluru|bangalore)\b",
-    "Tamil Nadu": r"\b(?:tamil nadu|chennai|coimbatore)\b",
-    "Telangana": r"\b(?:telangana|hyderabad)\b",
-    "West Bengal": r"\b(?:west bengal|kolkata)\b",
-    "Gujarat": r"\b(?:gujarat|ahmedabad|surat)\b",
-    "Other Indian regions": r"\b(?:uttar pradesh|rajasthan|kerala|odisha|punjab|haryana|jharkhand|chhattisgarh|madhya pradesh|andhra pradesh|uttarakhand|himachal pradesh|jammu and kashmir|ladakh|meghalaya|manipur|mizoram|nagaland|tripura|sikkim|arunachal pradesh|goa)\b",
-    "Indian digital services": r"\b(?:aadhaar|uidai|digilocker|irctc|npc i|npci|upi fraud|sbi bank|rbi|india post)\b",
+    "Indian digital services": r"\b(?:aadhaar|uidai|digilocker|irctc|npci|upi fraud|sbi bank|rbi|india post|nciipc)\b",
     "Indian domain": r"\b(?:[a-z0-9-]+\.)+(?:gov\.in|nic\.in|ac\.in)\b",
 }
+def india_regions(text):
+    return geo.regions(text)+[k for k,v in INDIA.items() if re.search(v,text,re.I)]
+
 SECTORS = {
     "Government": r"\b(?:government|ministry|municipal|public sector|gov\.in|nic\.in)\b",
     "Finance": r"\b(?:banks?|banking|financial|finance|payments?|fintech|upi|insurance|bfsi|nbfcs?|lender[s]?)\b",
@@ -211,7 +209,7 @@ def classify(text, scope, rules=None):
     extra_categories = bi.signal_categories(signals)
     matches = [k for k, v in CATEGORIES.items() if k in extra_categories or re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
     banks = bi.mentioned_banks(text)
-    regions = [k for k, v in INDIA.items() if re.search(v, text, re.I)]
+    regions = india_regions(text)
     exam = ei.match(text, scope, bool(regions))
     if exam and ei.CATEGORY not in matches:
         matches.append(ei.CATEGORY)
@@ -231,6 +229,8 @@ def classify(text, scope, rules=None):
 
 def validated_address(kind, address):
     address = address.strip()
+    if not address or len(address)>700 or any(ord(ch)<33 or ord(ch)>126 for ch in address) or any(ch in address for ch in ("\x60","|","<",">","\\","\"")):
+        raise ValueError("Use a plain, bounded source address.")
     if kind == "telegram":
         if address.startswith("https://t.me/"):
             p = urlsplit(address)
@@ -248,19 +248,22 @@ def validated_address(kind, address):
     p = urlsplit(address)
     if p.username or p.password or not p.hostname or p.fragment or p.query:
         raise ValueError("Use a plain feed URL without credentials, query, or fragment.")
-    if kind == "onion-rss":
+    if kind in ("onion-rss","onion-report"):
         if p.scheme not in ("http", "https") or not re.fullmatch(r"[a-z2-7]{56}\.onion", p.hostname):
-            raise ValueError("Expected a v3 onion RSS/Atom endpoint.")
-    elif kind == "rss":
+            raise ValueError("Expected a valid v3 onion reporting address.")
+    elif kind in ("rss","web-report"):
         if p.scheme != "https" or p.hostname.endswith(".onion"):
             raise ValueError("Expected a public HTTPS RSS/Atom endpoint.")
     else:
         raise ValueError("Unknown source type.")
     if p.port not in (None, 80 if p.scheme == "http" else 443):
         raise ValueError("Nonstandard ports are not supported.")
+    if kind in REPORT_INDEX_KINDS and (not re.fullmatch(r"/[A-Za-z0-9_./-]*",p.path or "/") or re.search(r"(?i)(?:download|dump|attachment|\.(?:zip|rar|7z|sql|csv|exe|bin|pdf|torrent|gz)$)",p.path) or any(part in (".","..") for part in p.path.split("/"))):
+        raise ValueError("Use a public text reporting index, not a file or download address.")
     return address
 
 def load_sources(path=None):
+    include_shared = path is None
     path = path or (BASE / "sources.local.txt" if (BASE / "sources.local.txt").exists() else SOURCE_FILE)
     sources, errors, seen = [], [], set()
     for n, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
@@ -270,12 +273,18 @@ def load_sources(path=None):
             kind, label, address, scope = [s.strip() for s in raw.split("|")]
             if not label or len(label) > 80 or scope not in ("global", "india"):
                 raise ValueError("Provide a label and scope global or india.")
+            if kind in REPORT_INDEX_KINDS: raise ValueError("HTML reporting indexes require central owner approval.")
             src = Source(kind, label, validated_address(kind, address), scope)
             if src.key not in seen:
                 sources.append(src)
                 seen.add(src.key)
         except ValueError as ex:
             errors.append(f"Line {n}: {ex}")
+    if include_shared and not OFFLINE:
+        for kind,label,address,scope in registry.active_sources(BASE):
+            src=Source(kind,label,address,scope)
+            if src.key not in seen:
+                sources.append(src);seen.add(src.key)
     return sources, errors
 
 @contextmanager
@@ -641,7 +650,7 @@ def ransomware_rows(payload):
             continue
         # Do not ingest the post_url, screenshot, infostealer, extortion details or raw files.
         sector = primitive(item, "activity", "sector", "industry", "victim_sector")
-        content = "India ransomware " + sector
+        content = "India ransomware " + sector + " " + " ".join(primitive(item,k) for k in ("state","province","city","location"))
         rows.append((ident, content, PRO_REPORTS, date, org_token(name,load_rules()), provider_attribution(item,"ransomware-live",name,actor)))
     return rows
 
@@ -700,21 +709,21 @@ def public_host(host):
             raise ValueError("Private or reserved addresses are not supported.")
 
 def rules_revision(src, rules):
-    return digest(json.dumps([bi.ENGINE_REVISION,ei.REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
+    return digest(json.dumps([bi.ENGINE_REVISION,ei.REVISION,geo.REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
 
 def fetch_feed(src, rules=None):
     rules=load_rules() if rules is None else rules
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.7.1","Accept":"text/html" if src.kind=="cert-in" else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/1.8.0","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
     import requests
     p = urlsplit(validated_address(src.kind,src.address))
-    proxy = {"http": TOR_PROXY, "https": TOR_PROXY} if src.kind == "onion-rss" else {}
-    if src.kind in ("rss","cert-in"):
+    proxy = {"http": TOR_PROXY, "https": TOR_PROXY} if src.kind in ("onion-rss","onion-report") else {}
+    if src.kind in ("rss","cert-in","web-report"):
         public_host(p.hostname)
     with requests.Session() as session:
         session.trust_env = False
@@ -726,8 +735,8 @@ def fetch_feed(src, rules=None):
                 if r.status_code==304:
                     return None, None
                 if r.is_redirect:
-                    if src.kind=="cert-in":
-                        raise ValueError("Unexpected CERT-In index redirect; source not followed.")
+                    if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS:
+                        raise ValueError("Reporting index redirect blocked; request a reviewed updated URL.")
                     target = urljoin(url, r.headers.get("Location", ""))
                     t = urlsplit(target)
                     allowed_official_alias=(
@@ -746,9 +755,9 @@ def fetch_feed(src, rules=None):
                     continue
                 r.raise_for_status()
                 mime = r.headers.get("Content-Type", "").split(";")[0].lower()
-                if src.kind=="cert-in":
+                if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS:
                     if mime not in ("text/html","application/xhtml+xml"):
-                        raise ValueError("CERT-In source did not return its public HTML advisory index.")
+                        raise ValueError("Source did not return a public HTML reporting index.")
                 elif mime not in ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml", "application/rdf+xml"):
                     raise ValueError("Source did not return an RSS/Atom XML content type.")
                 blob = bytearray()
@@ -756,6 +765,8 @@ def fetch_feed(src, rules=None):
                     blob.extend(chunk)
                     if len(blob) > MAX_BYTES:
                         raise ValueError("Feed size limit exceeded.")
+                if src.kind in REPORT_INDEX_KINDS:
+                    return report_index.parse_index(src.address,bytes(blob)),(r.headers.get("ETag","")[:500],r.headers.get("Last-Modified","")[:100],revision)
                 if src.kind=="cert-in":
                     try:
                         rows=bi.parse_cert_index(bytes(blob))
@@ -842,9 +853,11 @@ def record(c, src, ident, content, link, published, organization="", attribution
     if not result:
         return 0
     cats, regions, sectors, priority, basis = result
-    exam=ei.match(content,src.scope,any(re.search(v,content,re.I) for v in INDIA.values()))
+    exam=ei.match(content,src.scope,bool(india_regions(content)))
     # Never expose links to suspected sellers or unreviewed paper-file offers.
-    if exam and src.kind=="telegram" and not exam["reference_ok"]:
+    if src.kind in REPORT_INDEX_KINDS and report_index.UNSAFE.search(content):
+        return 0
+    if exam and src.kind in ("telegram","onion-rss","onion-report","web-report") and not exam["reference_ok"]:
         link=""
     key = digest(src.key+"|"+str(ident))
     cur = c.execute("""INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -1203,7 +1216,7 @@ def save_configuration(payload):
             if not line.strip() or line.lstrip().startswith("#"): continue
             try:
                 kind,label,address,scope=[v.strip() for v in line.split("|")]
-                if not label or len(label)>80 or scope not in ("global","india"): raise ValueError()
+                if not label or len(label)>80 or scope not in ("global","india") or kind in REPORT_INDEX_KINDS: raise ValueError()
                 src=Source(kind,label,validated_address(kind,address),scope)
                 if src.key in seen: raise ValueError()
                 seen.add(src.key)
@@ -1222,6 +1235,8 @@ def scan(automatic=False):
     try:
         with STATUS_LOCK:
             STATE.update(running=True, error="", added=0)
+        if not OFFLINE and registry.preferences(BASE)["enabled"]:
+            registry.sync(BASE,validated_address)
         sources, errors = load_sources()
         settings = get_settings()
         rules = load_rules()
@@ -1262,7 +1277,7 @@ def scan(automatic=False):
                 else:
                     rows, cache = fetch_feed(src,rules)
                 with connect() as c:
-                    if src.kind in ("rss","onion-rss","cert-in"):
+                    if src.kind in ("rss","onion-rss","cert-in","onion-report","web-report"):
                         count,changed=store_feed(c,src,rows,cache,rules)
                     else:
                         count,changed=process_rows(c,src,rows,rules)
@@ -1323,13 +1338,17 @@ def query_events(params):
     q = params.get("q", [""])[0].strip().lower()[:100]
     category = params.get("category", [""])[0]
     kind = params.get("kind", [""])[0]
-    days = params.get("days", ["30"])[0]
+    days = params.get("days", ["0"])[0]
     try:
-        days = max(1, min(365, int(days)))
+        days = max(0, min(365, int(days)))
     except ValueError:
-        days = 30
+        days = 0
     since = (dt.datetime.now(UTC)-dt.timedelta(days=days)).isoformat()
-    clauses, values = ["seen >= ?"], [since]
+    clauses, values = (["seen >= ?"], [since]) if days else (["1=1"], [])
+    region=params.get("region",[""])[0]
+    if region in geo.REGIONS or region in ("India","Delhi NCR","Other Indian regions","Indian examination","India banking institution","India-focused source","Custom India keyword"):
+        clauses.append("instr(', ' || regions || ', ', ?) > 0")
+        values.append(", "+region+", ")
     if not include_demo:
         clauses.append("demo=0")
     if q:
@@ -1351,7 +1370,7 @@ def query_events(params):
         clauses.append("kind = ?")
         values.append(kind)
     with connect() as c:
-        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor,coalesce(provider_refs.victim_url,'') AS victim_url,coalesce(provider_refs.group_url,'') AS group_url,coalesce(report_meta.headline,'') AS headline,coalesce(report_meta.institutions,'') AS institutions,coalesce(report_meta.signals,'') AS signals,coalesce(report_meta.evidence_type,'') AS evidence_type FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key LEFT JOIN provider_refs ON events.key=provider_refs.event_key LEFT JOIN report_meta ON events.key=report_meta.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC LIMIT 10000", values)]
+        rows=[dict(row) for row in c.execute("SELECT events.*,correlation.org_token,correlation.incident_date,coalesce(attribution.victim,'') AS victim,coalesce(attribution.actor,'') AS actor,coalesce(provider_refs.victim_url,'') AS victim_url,coalesce(provider_refs.group_url,'') AS group_url,coalesce(report_meta.headline,'') AS headline,coalesce(report_meta.institutions,'') AS institutions,coalesce(report_meta.signals,'') AS signals,coalesce(report_meta.evidence_type,'') AS evidence_type FROM events LEFT JOIN correlation ON events.key=correlation.event_key LEFT JOIN attribution ON events.key=attribution.event_key LEFT JOIN provider_refs ON events.key=provider_refs.event_key LEFT JOIN report_meta ON events.key=report_meta.event_key WHERE " + " AND ".join(clauses) + " ORDER BY seen DESC, published DESC", values)]
     for row in rows:
         row["research_url"],row["research_label"]=research_reference(row["actor"])
         row["victim_url"]=provider_reference(row["victim_url"],row["kind"],"victim") if row["victim"] and not row["demo"] else ""
@@ -1366,16 +1385,21 @@ def dashboard(params):
     sources = sources + api_sources(get_settings())
     with connect() as c:
         h = {row["source_key"]:dict(row) for row in c.execute("SELECT * FROM health")}
+        stored=c.execute("SELECT COUNT(*) FROM events WHERE demo=0").fetchone()[0]
     health = [h.get(s.key, {"source":s.label,"kind":s.kind,"status":"Pending","checked":"","detail":"Not scanned yet"}) for s in sources]
     with STATUS_LOCK:
         state = STATE.copy()
         tg = TG_STATE.copy()
     groups=groups_for(events)
-    return {"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
+    try: page=max(1,int(params.get("page",["1"])[0]))
+    except (ValueError,TypeError): page=1
+    pages=max(1,(len(groups)+99)//100)
+    page=min(page,pages)
+    return {"operator":OPERATOR,"stored":stored,"region_options":list(geo.REGIONS)+["India","Delhi NCR","Other Indian regions","Indian examination","India banking institution","India-focused source","Custom India keyword"],"page":page,"pages":pages,"workspace": str(BASE), "packaged": FROZEN, "events":events[:1000], "matching":len(events), "high":sum(e["priority"]=="High" for e in events),
             "category_counts":{cat:sum(cat in e["categories"].split(", ") for e in events) for cat in CATEGORIES},
             "signal_counts":{name:sum(name in e["signals"].split(", ") for e in events) for name in bi.SIGNALS},
-            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","cert-in","telegram","onion-rss","ransomware-live","socradar","demo")},
-            "health":health, "state":state, "telegram_live":tg,"exam_queries":ei.QUERIES,"groups":groups[:1000],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
+            "source_counts":{kind:sum(e["kind"]==kind for e in events) for kind in ("rss","cert-in","telegram","onion-rss","onion-report","web-report","ransomware-live","socradar","demo")},
+            "health":health, "state":state, "telegram_live":tg,"exam_queries":ei.QUERIES,"groups":groups[(page-1)*100:page*100],"incidents":len(groups),"correlated":sum(g["correlated"] for g in groups),"config_errors":errors}
 
 def csv_value(value):
     v = str(value or "")
@@ -1412,6 +1436,8 @@ class Handler(BaseHTTPRequestHandler):
                                   "text/css" if p.path.endswith(".css") else "text/javascript")
             if p.path == "/api/dashboard":
                 return self.reply(200, dashboard(params))
+            if p.path == "/api/shared-sources":
+                return self.reply(200, registry.status(BASE))
             if p.path == "/api/settings":
                 return self.reply(200, public_settings())
             if p.path == "/api/configuration":
@@ -1431,10 +1457,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(500, {"error":"Local dashboard error. Check sources.txt and local database."})
         return self.reply(404, {"error":"Not found"})
     def do_POST(self):
-        global TG_LOGIN
+        global TG_LOGIN, OPERATOR
         origin = self.headers.get("Origin", "")
         if not self.allowed() or origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Watch-Action") != "scan":
             return self.reply(403, {"error":"Local dashboard only"})
+        if self.path in ("/api/shared-sources","/api/operator"):
+            try:
+                count=int(self.headers.get("Content-Length","0"))
+                if not 0<count<=4000 or self.headers.get("Content-Type","").split(";")[0]!="application/json":
+                    raise ValueError("Invalid local request.")
+                payload=json.loads(self.rfile.read(count))
+                if not isinstance(payload,dict): raise ValueError("Invalid request.")
+                if self.path=="/api/operator":
+                    OPERATOR=operator_identity.save_name(BASE,payload.get("name"))
+                    return self.reply(200,{"operator":OPERATOR})
+                action=payload.get("action")
+                if action=="disable": return self.reply(200,registry.disable(BASE))
+                if OFFLINE: raise ValueError("Offline mode: shared source network actions are disabled.")
+                if action=="sync": return self.reply(200,registry.sync(BASE,validated_address,enable=True))
+                if action=="submit": return self.reply(200,registry.submit(payload,validated_address))
+                raise ValueError("Unknown shared source action.")
+            except (ValueError,TypeError,OSError) as e:
+                return self.reply(400,{"error":str(e)[:180] if type(e) is ValueError else "Could not update shared sources."})
         if self.path in ("/api/configuration","/api/monitor"):
             try:
                 count=int(self.headers.get("Content-Length","0"))
@@ -1502,7 +1546,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 def main():
-    global OFFLINE
+    global OFFLINE, OPERATOR
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--interval", type=int, default=900, help="Scan interval seconds; minimum 60")
@@ -1518,6 +1562,10 @@ def main():
         return 1
     OFFLINE=args.offline
     initialize_workspace()
+    OPERATOR=operator_identity.read_name(BASE)
+    if FROZEN and not (args.password_stdin or args.telegram_login):
+        OPERATOR=operator_identity.welcome(BASE)
+        if OPERATOR is None: return 1
     if args.telegram_login:
         asyncio.run(telegram_login()); return
     with connect():
