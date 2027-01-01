@@ -33,7 +33,6 @@ from xml.etree import ElementTree as ET
 import banking_intel as bi
 import exam_intel as ei
 import startup_lock
-import shared_registry as registry
 import india_geo as geo
 import report_index
 import operator_identity
@@ -263,7 +262,6 @@ def validated_address(kind, address):
     return address
 
 def load_sources(path=None):
-    include_shared = path is None
     path = path or (BASE / "sources.local.txt" if (BASE / "sources.local.txt").exists() else SOURCE_FILE)
     sources, errors, seen = [], [], set()
     for n, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
@@ -273,18 +271,13 @@ def load_sources(path=None):
             kind, label, address, scope = [s.strip() for s in raw.split("|")]
             if not label or len(label) > 80 or scope not in ("global", "india"):
                 raise ValueError("Provide a label and scope global or india.")
-            if kind in REPORT_INDEX_KINDS: raise ValueError("HTML reporting indexes require central owner approval.")
+            if kind in REPORT_INDEX_KINDS and scope != "global": raise ValueError("Reviewed public reporting indexes require report-level India matching (global scope).")
             src = Source(kind, label, validated_address(kind, address), scope)
             if src.key not in seen:
                 sources.append(src)
                 seen.add(src.key)
         except ValueError as ex:
             errors.append(f"Line {n}: {ex}")
-    if include_shared and not OFFLINE:
-        for kind,label,address,scope in registry.active_sources(BASE):
-            src=Source(kind,label,address,scope)
-            if src.key not in seen:
-                sources.append(src);seen.add(src.key)
     return sources, errors
 
 @contextmanager
@@ -1216,7 +1209,7 @@ def save_configuration(payload):
             if not line.strip() or line.lstrip().startswith("#"): continue
             try:
                 kind,label,address,scope=[v.strip() for v in line.split("|")]
-                if not label or len(label)>80 or scope not in ("global","india") or kind in REPORT_INDEX_KINDS: raise ValueError()
+                if not label or len(label)>80 or scope not in ("global","india") or (kind in REPORT_INDEX_KINDS and scope != "global"): raise ValueError()
                 src=Source(kind,label,validated_address(kind,address),scope)
                 if src.key in seen: raise ValueError()
                 seen.add(src.key)
@@ -1235,8 +1228,6 @@ def scan(automatic=False):
     try:
         with STATUS_LOCK:
             STATE.update(running=True, error="", added=0)
-        if not OFFLINE and registry.preferences(BASE)["enabled"]:
-            registry.sync(BASE,validated_address)
         sources, errors = load_sources()
         settings = get_settings()
         rules = load_rules()
@@ -1436,8 +1427,6 @@ class Handler(BaseHTTPRequestHandler):
                                   "text/css" if p.path.endswith(".css") else "text/javascript")
             if p.path == "/api/dashboard":
                 return self.reply(200, dashboard(params))
-            if p.path == "/api/shared-sources":
-                return self.reply(200, registry.status(BASE))
             if p.path == "/api/settings":
                 return self.reply(200, public_settings())
             if p.path == "/api/configuration":
@@ -1461,24 +1450,17 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin", "")
         if not self.allowed() or origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Watch-Action") != "scan":
             return self.reply(403, {"error":"Local dashboard only"})
-        if self.path in ("/api/shared-sources","/api/operator"):
+        if self.path == "/api/operator":
             try:
                 count=int(self.headers.get("Content-Length","0"))
                 if not 0<count<=4000 or self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("Invalid local request.")
                 payload=json.loads(self.rfile.read(count))
                 if not isinstance(payload,dict): raise ValueError("Invalid request.")
-                if self.path=="/api/operator":
-                    OPERATOR=operator_identity.save_name(BASE,payload.get("name"))
-                    return self.reply(200,{"operator":OPERATOR})
-                action=payload.get("action")
-                if action=="disable": return self.reply(200,registry.disable(BASE))
-                if OFFLINE: raise ValueError("Offline mode: shared source network actions are disabled.")
-                if action=="sync": return self.reply(200,registry.sync(BASE,validated_address,enable=True))
-                if action=="submit": return self.reply(200,registry.submit(payload,validated_address))
-                raise ValueError("Unknown shared source action.")
+                OPERATOR=operator_identity.save_name(BASE,payload.get("name"))
+                return self.reply(200,{"operator":OPERATOR})
             except (ValueError,TypeError,OSError) as e:
-                return self.reply(400,{"error":str(e)[:180] if type(e) is ValueError else "Could not update shared sources."})
+                return self.reply(400,{"error":str(e)[:180] if type(e) is ValueError else "Could not update local display name."})
         if self.path in ("/api/configuration","/api/monitor"):
             try:
                 count=int(self.headers.get("Content-Length","0"))
@@ -1545,6 +1527,35 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+def startup_gui_child(password_only=False):
+    """Run both Tk dialogs on this isolated process's main thread, then exit."""
+    import gc
+    try:
+        if not startup_lock.unlock(ASSETS / startup_lock.FILENAME):
+            return 1
+        gc.collect()
+        if not password_only:
+            BASE.mkdir(parents=True, exist_ok=True)
+            if operator_identity.welcome(BASE) is None:
+                return 1
+        gc.collect()
+        return 0
+    except Exception:
+        print("Could not complete the startup dialog. Please restart India Cyber Watch.", file=sys.stderr)
+        return 1
+
+def run_startup_gui(password_only=False):
+    """The long-lived HTTP server never creates or owns any Tcl/Tk objects."""
+    cmd = [sys.executable, "--startup-gui-child"]
+    if password_only:
+        cmd.append("--startup-password-only")
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    try:
+        return subprocess.run(cmd, env=env, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
+                              check=False).returncode == 0
+    except OSError:
+        return False
+
 def main():
     global OFFLINE, OPERATOR
     p = argparse.ArgumentParser(description=__doc__)
@@ -1556,16 +1567,24 @@ def main():
     p.add_argument("--once", action="store_true", help="Scan once and exit")
     p.add_argument("--telegram-login", action="store_true", help="Authorize Telegram locally")
     p.add_argument("--password-stdin", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--startup-gui-child", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--startup-password-only", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
-    # Authenticate before touching settings, data, network, or the local HTTP server.
-    if FROZEN and not startup_lock.unlock(ASSETS / startup_lock.FILENAME, password_stdin=args.password_stdin):
+    # Internal child never starts a server, reads API settings, or scans.
+    if args.startup_gui_child:
+        return startup_gui_child(args.startup_password_only) if FROZEN else 1
+    if args.startup_password_only:
         return 1
+    # Authenticate before touching settings, data, network, or the local HTTP server.
+    if FROZEN:
+        authorized = (startup_lock.unlock(ASSETS / startup_lock.FILENAME, password_stdin=True)
+                      if args.password_stdin else run_startup_gui(args.telegram_login))
+        if not authorized:
+            print("Startup cancelled or authorization failed.")
+            return 1
     OFFLINE=args.offline
     initialize_workspace()
     OPERATOR=operator_identity.read_name(BASE)
-    if FROZEN and not (args.password_stdin or args.telegram_login):
-        OPERATOR=operator_identity.welcome(BASE)
-        if OPERATOR is None: return 1
     if args.telegram_login:
         asyncio.run(telegram_login()); return
     with connect():
