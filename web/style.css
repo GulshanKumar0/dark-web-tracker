@@ -24,4 +24,4 @@ main{max-width:1488px;padding:25px 24px 34px;margin:auto;min-width:0}.intro{marg
 @media(max-width:760px){.monitor-grid,.provider-grid{grid-template-columns:1fr}.provider-card:last-child{grid-column:auto}}
 
 .operator-badge{display:inline-flex;max-width:245px;overflow-wrap:anywhere;font-weight:650;color:#a8f4df;background:#173632;border:1px solid #315f58;padding:7px 10px;border-radius:8px;font-size:12px}
-.results-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.results-controls #results{flex:1;min-width:160px}.results-controls button{font-size:11px;padding:6px 10px}#approved-list{padding-left:18px;color:var(--sub);overflow-wrap:anywhere}
+.results-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.results-controls #results{flex:1;min-width:160px}.results-controls button{font-size:11px;padding:6px 10px}
