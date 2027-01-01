@@ -20,7 +20,7 @@ function initAccordions(){
 }
 initAccordions();
 
-const platform = {"rss":"Public RSS","cert-in":"CERT-In","telegram":"Telegram","onion-rss":"Onion RSS","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
+const platform = {"rss":"Public RSS","cert-in":"CERT-In","telegram":"Telegram","onion-rss":"Onion RSS","onion-report":"Reviewed onion index","web-report":"Reviewed web index","ransomware-live":"Ransomware.live","socradar":"SOCRadar","demo":"Demo"};
 const categories=["Ransomware","Data breach","Financial fraud","Malware","Cyber threat","Exam paper leak"];
 const required=["source","kind","published","seen","categories","regions","sectors","priority","basis","link","demo"];
 let entries=[];
@@ -55,7 +55,7 @@ function reference(td,e){
   let url;try{url=new URL(e.link);}catch{td.textContent="Unavailable";return;}
   const officialQuery=(e.kind==="cert-in"&&url.hostname==="www.cert-in.org.in"&&url.pathname==="/s2cMainServlet"&&/^\?VLCODE=CIAD-\d{4}-\d{4,6}&pageid=PUBVLNOTES02$/.test(url.search))||(e.kind==="rss"&&["rbi.org.in","www.rbi.org.in"].includes(url.hostname)&&/^\/Scripts\/(?:BS_PressReleaseDisplay|NotificationUser|BS_ViewMasDirections)\.aspx$/i.test(url.pathname)&&/^\?(?:prid|id)=\d+$/i.test(url.search));
   if(!["http:","https:"].includes(url.protocol)||url.username||url.password||(url.search&&!officialQuery)||url.hash){td.textContent="Unavailable";return;}
-  if(e.kind==="onion-rss"){
+  if(["onion-rss","onion-report"].includes(e.kind)){
     if(!/^[a-z2-7]{56}\.onion$/.test(url.hostname)){td.textContent="Unavailable";return;}
     const button=document.createElement("button");button.className="secondary";button.textContent="Copy reference";button.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(url.href);button.textContent="Copied";}catch{window.prompt("Copy authorized report reference:",url.href);}});td.append(button);return;
   }
