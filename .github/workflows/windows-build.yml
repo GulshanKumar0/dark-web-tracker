@@ -158,10 +158,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.8.1'
+          $tag = 'windows-v1.9.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.8.1 for Windows' --notes 'Single runme.exe. Startup password and animated welcome isolated from the server in a separate GUI process. Local sources and credentials only; admin panel and shared registry removed. All state/UT relevance and existing reports, Telegram session, API keys and local settings retained. Startup password is not DRM.'
+            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.9.0 for Windows' --notes 'Single runme.exe. Paste a reviewed direct public onion reporting index URL in Sources and keywords; confirm authorization and save. The URL is automatically formatted with India relevance, checksum validation and precise duplicate errors. No arbitrary homepage crawling, marketplace collection or downloads. Retains local sources, reports, credentials, Telegram session, password and welcome; no shared registry or admin panel.'
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
             gh release upload $tag dist/runme.exe --clobber
