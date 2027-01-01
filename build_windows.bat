@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Building India Cyber Watch v1.7.1 locally. No GitHub upload or release publication.
+echo Building India Cyber Watch v1.8.0 locally. No GitHub upload or release publication.
 where py >nul 2>&1
 if errorlevel 1 goto nopy
 if not exist ".venv\Scripts\python.exe" (
@@ -14,10 +14,10 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" package_release.py --interactive
 if errorlevel 1 goto failed
-".venv\Scripts\python.exe" -m PyInstaller --clean --noconfirm --onefile --name IndiaCyberWatch --add-data "web;web" --add-data "sources.txt;." --add-data "build/startup-lock.json;." --collect-submodules telethon --collect-data certifi app.py
+".venv\Scripts\python.exe" -m PyInstaller --clean --noconfirm --onefile --name runme --add-data "web;web" --add-data "sources.txt;." --add-data "build/startup-lock.json;." --collect-submodules telethon --collect-data certifi app.py
 if errorlevel 1 goto failed
 echo.
-echo Build completed: "%CD%\dist\IndiaCyberWatch.exe"
+echo Build completed: "%CD%\dist\runme.exe"
 echo Close the previous EXE before starting this EXE.
 pause
 exit /b 0
