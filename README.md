@@ -6,7 +6,7 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 ## Windows executable
 
-Download [runme.exe (v1.8.1)](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.8.1/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+Download [runme.exe (v1.9.0)](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.9.0/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
 
 The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
 
@@ -44,6 +44,13 @@ TYPE | LABEL | ADDRESS | SCOPE
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## Upgrade to v1.9.0 – paste a public onion reporting index URL
+
+- In **Sources & keywords**, append a plain, direct URL to a reviewed public onion reporting index on a single line. The shortcut only accepts an explicit reporting index path, not a generic onion homepage, marketplace, data dump, login, or file link. Review and confirm authorization using the checkbox, then save.
+- The dashboard automatically expands the URL into the existing `onion-report` type with a generated label and `global` scope for report-level India relevance. It checks the Tor v3 hostname checksum and flags duplicate entries with the exact earlier line number. No network requests are made while saving.
+- Run scans using the existing local Tor service. The collector still reads only bounded public reporting headline metadata from the supplied index. It does not follow report links, crawl the site, download files, or obtain personal data. Unsupported content, connectivity failures and empty matches appear through existing Source health and results.
+- Existing formatted source entries, API keys, Telegram session, stored reports, password and local welcome name are retained. The shared registry and admin panel remain removed.
 
 ## Upgrade to v1.8.1
 
