@@ -6,7 +6,7 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 ## Windows executable
 
-Download [runme.exe (v1.9.0)](https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.9.0/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+Download [runme.exe (v1.9.1)](https://github.com/GulshanKumar0/dark-web-tracker/releases/latest/download/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
 
 The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
 
@@ -44,6 +44,12 @@ TYPE | LABEL | ADDRESS | SCOPE
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## Upgrade to v1.9.1 – local Tor diagnostics
+
+- In **API settings → Tor connection**, choose Auto (default), Tor Browser port 9150, or standalone Tor port 9050. Auto prefers a responding SOCKS5 listener on 9150, then 9050.
+- Keep Tor running, select **Test local proxy**, then save API settings. The test checks only a local SOCKS5 handshake; it does not contact any website or prove that a reporting source is reachable.
+- Onion source health distinguishes missing local listener, timeout, SOCKS support, connection failure, and HTTP errors. Collection still uses the existing reviewed reporting sources, bounded requests and no direct fallback.
 
 ## Upgrade to v1.9.0 – paste a public onion reporting index URL
 
@@ -145,7 +151,7 @@ Do not configure channels that trade stolen data, distribute malicious files, or
 
 ## Authorized onion reporting (optional)
 
-Run a separately installed and appropriately configured local Tor service with a SOCKS listener on 127.0.0.1:9050. Use onion-rss only for a source that publishes an authorized RSS/Atom reporting feed, not a general dark-web search engine or forum. Requests use remote DNS via socks5h, do not fall back to a direct connection, and never follow cross-origin redirects. Onion references are copyable and not opened automatically. This is deliberately not a general-purpose dark-web crawler; it does not discover hidden services, crawl pages, bypass authentication, or retrieve data dumps.
+Run Tor Browser or a separately installed and appropriately configured local Tor service with a SOCKS listener on 127.0.0.1:9150 or 127.0.0.1:9050. Select the matching port (or Auto) in API settings. Use onion-rss only for a source that publishes an authorized RSS/Atom reporting feed, not a general dark-web search engine or forum. Requests use remote DNS via socks5h, do not fall back to a direct connection, and never follow cross-origin redirects. Onion references are copyable and not opened automatically. This is deliberately not a general-purpose dark-web crawler; it does not discover hidden services, crawl pages, bypass authentication, or retrieve data dumps.
 
 ## Features
 

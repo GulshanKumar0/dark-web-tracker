@@ -79,7 +79,8 @@ UTC = dt.timezone.utc
 MAX_BYTES = 2_000_000
 MAX_ITEMS = 250
 TELEGRAM_BATCH = 200
-TOR_PROXY = "socks5h://127.0.0.1:9050"
+TOR_MODES = ("auto", "9150", "9050")
+ONION_KINDS = {"onion-rss", "onion-report"}
 PRO_API = "https://api-pro.ransomware.live/victims/"
 PRO_REPORTS = "https://www.ransomware.live/"
 SOC_REPORTS = "https://ransomware.socradar.io/"
@@ -92,6 +93,7 @@ PUBLIC_DEFAULTS = {
     "SOCRADAR_COMPANY_ID": "",
     "SOCRADAR_AUTH_MODE": "bearer",
     "TELEGRAM_API_ID": "",
+    "TOR_PROXY_PORT": "auto",
 }
 CONFIG_KEYS = set(PUBLIC_DEFAULTS) | SECRET_KEYS
 CONFIG_LOCK = threading.RLock()
@@ -434,6 +436,8 @@ def validate_config(key, raw):
             raise ValueError("Invalid toggle value.")
     if key in {"SOCRADAR_COMPANY_ID", "TELEGRAM_API_ID"} and raw and not re.fullmatch(r"[0-9]{1,18}", raw):
         raise ValueError("Company ID and Telegram API ID must be numeric.")
+    if key == "TOR_PROXY_PORT" and raw not in TOR_MODES:
+        raise ValueError("Choose Auto, 9150, or 9050 for the local Tor proxy.")
     if key == "SOCRADAR_AUTH_MODE" and raw not in ("bearer", "x-api-key", "api-key"):
         raise ValueError("Unsupported SOCRadar authentication mode.")
     return raw
@@ -477,6 +481,8 @@ def public_settings():
     v = get_settings()
     # Secrets never appear in the settings response or dashboard data.
     public = {k: v.get(k, default) for k, default in PUBLIC_DEFAULTS.items()}
+    if public["TOR_PROXY_PORT"] not in TOR_MODES:
+        public["TOR_PROXY_PORT"] = "auto"
     if public["SOCRADAR_API_URL"]:
         try:
             validate_soc_url(public["SOCRADAR_API_URL"], public["SOCRADAR_COMPANY_ID"])
@@ -742,18 +748,85 @@ def public_host(host):
 def rules_revision(src, rules):
     return digest(json.dumps([bi.ENGINE_REVISION,ei.REVISION,geo.REVISION,src.scope,src.label,rules, dt.datetime.now(UTC).year if src.kind=="cert-in" else None],ensure_ascii=False,sort_keys=True))
 
+class TorProxyError(ValueError):
+    """A safe, local proxy configuration diagnostic."""
+
+
+def probe_tor_socks(port):
+    """Check a fixed loopback SOCKS5 handshake only; never request an external URL."""
+    if port not in (9150, 9050):
+        raise ValueError("Unsupported local Tor port.")
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1.5) as conn:
+            conn.settimeout(1.5)
+            conn.sendall(b"\x05\x01\x00")
+            reply = b""
+            while len(reply) < 2:
+                part = conn.recv(2 - len(reply))
+                if not part:
+                    break
+                reply += part
+            return reply == b"\x05\x00"
+    except OSError:
+        return False
+
+
+def tor_diagnostics(mode):
+    """Prefer Tor Browser in auto mode; only probe the two supported loopback ports."""
+    if mode not in TOR_MODES:
+        raise TorProxyError("Invalid Tor proxy setting. Choose Auto, 9150, or 9050.")
+    ports = (9150, 9050) if mode == "auto" else (int(mode),)
+    results = [{"port": port, "available": probe_tor_socks(port)} for port in ports]
+    port = next((r["port"] for r in results if r["available"]), None)
+    detail = (f"Local SOCKS5 listener responded on 127.0.0.1:{port}. Source reachability is not tested."
+              if port else "No SOCKS5 listener responded on selected port(s). Keep Tor running and check the setting.")
+    return {"available": port is not None, "port": port, "checks": results, "detail": detail}
+
+
+def onion_proxy():
+    result = tor_diagnostics(get_settings().get("TOR_PROXY_PORT", "auto"))
+    if not result["available"]:
+        raise TorProxyError(result["detail"])
+    return f"socks5h://127.0.0.1:{result['port']}"
+
+
+def source_error_detail(src, error):
+    # Do not include raw response bodies, URLs, credentials, or request exception strings.
+    if isinstance(error, TorProxyError):
+        return str(error)
+    if type(error) is ValueError and src.kind != "telegram":
+        return str(error)[:150]
+    if src.kind in ONION_KINDS:
+        name = type(error).__name__
+        if name == "InvalidSchema":
+            return "SOCKS support is unavailable in this build."
+        if name in ("ConnectTimeout", "ReadTimeout", "Timeout"):
+            return "Onion request timed out. Check Tor and the reviewed reporting source."
+        if name in ("ConnectionError", "ProxyError"):
+            return "Local SOCKS check passed, but the source connection failed. Check Tor readiness and source availability."
+        if name == "HTTPError":
+            response = getattr(error, "response", None)
+            status = getattr(response, "status_code", None)
+            if isinstance(status, int) and 100 <= status <= 599:
+                return f"Reporting source returned HTTP {status}."
+    return type(error).__name__ + ": source unavailable"
+
+
 def fetch_feed(src, rules=None):
     rules=load_rules() if rules is None else rules
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.9.0","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/1.9.1","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
     import requests
     p = urlsplit(validated_address(src.kind,src.address))
-    proxy = {"http": TOR_PROXY, "https": TOR_PROXY} if src.kind in ("onion-rss","onion-report") else {}
+    proxy = {}
+    if src.kind in ONION_KINDS:
+        local_proxy = onion_proxy()
+        proxy = {"http": local_proxy, "https": local_proxy}
     if src.kind in ("rss","cert-in","web-report"):
         public_host(p.hostname)
     with requests.Session() as session:
@@ -1329,7 +1402,7 @@ def scan(automatic=False):
                 total += count
             except Exception as e:
                 # Avoid printing API credentials, raw responses, or private server details.
-                detail = str(e)[:150] if type(e) is ValueError and src.kind not in ("telegram",) else type(e).__name__ + ": source unavailable"
+                detail = source_error_detail(src, e)
                 with connect() as c:
                     c.execute("INSERT OR REPLACE INTO health VALUES (?,?,?,?,?,?,?)",
                               (src.key, src.label, src.kind, now(), "Error", detail, old["cursor"] if old else 0))
@@ -1535,6 +1608,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400,{"error":str(e)[:180]})
             except (TypeError,OSError):
                 return self.reply(400,{"error":"Could not update local configuration."})
+        if self.path == "/api/tor-diagnostics":
+            try:
+                count = int(self.headers.get("Content-Length", "0"))
+                if not 0 < count <= 1000 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    raise ValueError("Invalid local diagnostics request.")
+                payload = json.loads(self.rfile.read(count))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid local diagnostics request.")
+                return self.reply(200, tor_diagnostics(payload.get("mode")))
+            except (ValueError, TypeError):
+                return self.reply(400, {"error":"Choose Auto, 9150, or 9050."})
         if self.path == "/api/settings":
             try:
                 count = int(self.headers.get("Content-Length", "0"))

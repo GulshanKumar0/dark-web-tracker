@@ -5,7 +5,7 @@
 <title>India Cyber Watch</title><link rel="stylesheet" href="/style.css">
 </head>
 <body class="local-console">
-<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Security operations console · v1.9.0</p><p class="copyright">© 2027 Gulshan Kumar. All rights reserved.</p></div></div><div class="top-right"><span id="operator-badge" class="operator-badge">Currently used by Local operator</span><span id="activity" class="status">Loading</span><a class="secondary" href="#reports">Threat leads</a><a class="secondary" href="#source-settings">Sources &amp; keywords</a><a class="secondary" href="#api-settings">API settings</a><button id="scan">Run</button></div></header>
+<header class="top"><div class="brand"><span class="mark">IC</span><div><h1>India Cyber Watch</h1><p>Security operations console · v1.9.1</p><p class="copyright">© 2027 Gulshan Kumar. All rights reserved.</p></div></div><div class="top-right"><span id="operator-badge" class="operator-badge">Currently used by Local operator</span><span id="activity" class="status">Loading</span><a class="secondary" href="#reports">Threat leads</a><a class="secondary" href="#source-settings">Sources &amp; keywords</a><a class="secondary" href="#api-settings">API settings</a><button id="scan">Run</button></div></header>
 <main>
 <section class="intro"><div><h2>Threat intelligence overview</h2><p id="last">Waiting for first scan</p></div><div class="online"><span></span> Local workspace</div></section>
 <section class="metrics" aria-label="Threat metrics">
@@ -59,6 +59,12 @@
 <label class="switch-line"><input id="telegram-clear" type="checkbox"> Remove stored API hash</label>
 <p class="muted">Save settings, then sign in through the local terminal. The Telegram session stays on your device.</p>
 <div class="settings-actions"><a href="https://my.telegram.org/" target="_blank" rel="noopener noreferrer">Get API ID and hash</a><button type="button" class="secondary" id="telegram-login">Telegram sign-in</button></div>
+</article>
+<article class="provider-card"><div class="provider-head"><div><h4>Tor connection</h4><p class="muted">Approved public onion reporting sources only</p></div><span id="tor-status" class="pill pending">Not tested</span></div>
+<label class="field">Local SOCKS proxy (127.0.0.1)<select id="tor-port"><option value="auto">Auto (9150, then 9050)</option><option value="9150">9150 — Tor Browser</option><option value="9050">9050 — standalone Tor</option></select></label>
+<div class="settings-actions"><button type="button" class="secondary" id="tor-test">Test local proxy</button></div>
+<p class="muted" id="tor-detail" role="status">Keep Tor running; test checks the local SOCKS listener only, not any website.</p>
+<p class="muted">Save API settings to use the selected port for future scans. No direct-connection fallback.</p>
 </article>
 </div>
 <div class="settings-footer"><div><p id="settings-path" class="muted"></p><p class="muted" id="settings-overrides"></p><p id="settings-message" role="status"></p></div><button type="submit" id="save-settings">Save API settings</button></div>

@@ -11,6 +11,54 @@ import operator_identity
 import report_index
 
 class UpgradeTests(unittest.TestCase):
+    def test_tor_diagnostics_prefer_browser_and_allow_manual_port(self):
+        with patch.object(app, "probe_tor_socks", side_effect=lambda port: port == 9150) as probe:
+            result=app.tor_diagnostics("auto")
+            self.assertTrue(result["available"])
+            self.assertEqual(result["port"],9150)
+            self.assertEqual([c.args[0] for c in probe.call_args_list],[9150,9050])
+            self.assertFalse(app.tor_diagnostics("9050")["available"])
+        with patch.object(app, "probe_tor_socks", side_effect=lambda port: port == 9050):
+            self.assertEqual(app.tor_diagnostics("auto")["port"],9050)
+        with patch.object(app, "probe_tor_socks", return_value=False), patch.object(app,"get_settings",return_value={"TOR_PROXY_PORT":"auto"}):
+            with self.assertRaisesRegex(app.TorProxyError,"No SOCKS5 listener"):
+                app.onion_proxy()
+        with self.assertRaises(app.TorProxyError):
+            app.tor_diagnostics("1234")
+
+    def test_tor_probe_only_loopback_and_handshake(self):
+        from unittest.mock import MagicMock
+        conn=MagicMock()
+        conn.recv.side_effect=[b"\x05",b"\x00"]
+        manager=MagicMock()
+        manager.__enter__.return_value=conn
+        with patch.object(app.socket,"create_connection",return_value=manager) as create:
+            self.assertTrue(app.probe_tor_socks(9150))
+            create.assert_called_once_with(("127.0.0.1",9150),timeout=1.5)
+            conn.sendall.assert_called_once_with(b"\x05\x01\x00")
+            with self.assertRaises(ValueError):
+                app.probe_tor_socks(1234)
+        with patch.object(app.socket,"create_connection",side_effect=OSError):
+            self.assertFalse(app.probe_tor_socks(9050))
+
+    def test_tor_setting_preserves_secrets_and_errors_are_safe(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d)
+            (base/".env").write_text("TELEGRAM_API_HASH=synthetic-secret\n",encoding="utf-8")
+            with patch.multiple(app,BASE=base,DATA=base/"data"):
+                data=app.save_settings({"values":{"TOR_PROXY_PORT":"9150"}})
+                self.assertEqual(data["values"]["TOR_PROXY_PORT"],"9150")
+                self.assertNotIn("synthetic-secret",str(data))
+                self.assertIn("synthetic-secret",(base/".env").read_text())
+                with self.assertRaises(ValueError):
+                    app.save_settings({"values":{"TOR_PROXY_PORT":"malicious.example:9050"}})
+                with patch.object(app,"probe_tor_socks",return_value=True):
+                    self.assertEqual(app.onion_proxy(),"socks5h://127.0.0.1:9150")
+        src=app.Source("onion-rss","Synthetic reporting feed","http://"+"a"*56+".onion/rss","global")
+        detail=app.source_error_detail(src,ConnectionError("secret-invalid-url"))
+        self.assertIn("source connection failed",detail)
+        self.assertNotIn("secret-invalid-url",detail)
+
     def test_every_state_and_ut(self):
         self.assertEqual(len(india_geo.REGIONS),36)
         for region in india_geo.REGIONS:

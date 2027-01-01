@@ -153,7 +153,7 @@ $("edit-sources").addEventListener("click",async()=>{try{const r=await fetch("/a
 for(const id of ["q","category","signal","kind","region","days","demo"])$(id).addEventListener(id==="q"?"input":"change",()=>{page=1;refresh();});
 $("prev-page").addEventListener("click",()=>{page=Math.max(1,page-1);refresh();});$("next-page").addEventListener("click",()=>{page++;refresh();});
 $("reset-filters").addEventListener("click",()=>{for(const id of ["q","category","signal","kind","region"])$(id).value="";$("days").value="0";$("demo").checked=false;page=1;refresh();});
-const publicInputs={"RANSOMWARE_ENABLED":"ransomware-enabled","SOCRADAR_ENABLED":"socradar-enabled","SOCRADAR_AUTOMATIC":"socradar-auto","SOCRADAR_COMPANY_ID":"socradar-company","SOCRADAR_API_URL":"socradar-url","SOCRADAR_AUTH_MODE":"socradar-auth","TELEGRAM_API_ID":"telegram-id"};
+const publicInputs={"RANSOMWARE_ENABLED":"ransomware-enabled","SOCRADAR_ENABLED":"socradar-enabled","SOCRADAR_AUTOMATIC":"socradar-auto","SOCRADAR_COMPANY_ID":"socradar-company","SOCRADAR_API_URL":"socradar-url","SOCRADAR_AUTH_MODE":"socradar-auth","TELEGRAM_API_ID":"telegram-id","TOR_PROXY_PORT":"tor-port"};
 const secretInputs={"RANSOMWARE_LIVE_API_KEY":"ransomware-key","SOCRADAR_API_KEY":"socradar-key","TELEGRAM_API_HASH":"telegram-hash"};
 const clearInputs={"RANSOMWARE_LIVE_API_KEY":"ransomware-clear","SOCRADAR_API_KEY":"socradar-clear","TELEGRAM_API_HASH":"telegram-clear"};
 function statusPill(id,configured,text){
@@ -182,6 +182,23 @@ $("settings-form").addEventListener("submit",async event=>{
   $("save-settings").disabled=true;
   try{const r=await fetch("/api/settings",{method:"POST",headers:{"X-Watch-Action":"scan","Content-Type":"application/json"},body:JSON.stringify({values,clear})});const data=await r.json();if(!r.ok)throw Error(data.error||"Unable to save.");fillSettings(data);settingsMessage("Saved locally. Click Run to collect from enabled sources.",true);refresh();}
   catch(e){settingsMessage(e.message,false);}finally{$("save-settings").disabled=false;}
+});
+function resetTorTest(){
+  $("tor-status").className="pill pending";$("tor-status").textContent="Not tested";
+  $("tor-detail").textContent="Keep Tor running; test checks the local SOCKS listener only, not any website.";
+}
+$("tor-port").addEventListener("change",resetTorTest);
+$("tor-test").addEventListener("click",async()=>{
+  const mode=$("tor-port").value;
+  $("tor-port").disabled=true;$("tor-test").disabled=true;
+  $("tor-status").className="pill pending";$("tor-status").textContent="Testing";
+  try{
+    const data=await localPost("/api/tor-diagnostics",{mode});
+    $("tor-status").className="pill "+(data.available?"ok":"error");
+    $("tor-status").textContent=data.available?"SOCKS responding":"No listener";
+    $("tor-detail").textContent=data.detail+" "+data.checks.map(c=>c.port+": "+(c.available?"responded":"no response")).join("; ");
+  }catch(e){$("tor-status").className="pill error";$("tor-status").textContent="Test failed";$("tor-detail").textContent=e.message;}
+  finally{$("tor-port").disabled=false;$("tor-test").disabled=false;}
 });
 $("telegram-login").addEventListener("click",async()=>{
   try{const r=await fetch("/api/telegram-login",{method:"POST",headers:{"X-Watch-Action":"scan"}});const d=await r.json();if(!r.ok)throw Error(d.error||"Telegram login unavailable.");settingsMessage(d.status,true);}catch(e){settingsMessage(e.message,false);}
