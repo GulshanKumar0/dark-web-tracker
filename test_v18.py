@@ -1,4 +1,6 @@
 import datetime as dt
+import base64
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -40,6 +42,47 @@ class UpgradeTests(unittest.TestCase):
             sources,errors=app.load_sources(p)
             self.assertFalse(sources)
             self.assertTrue(errors)
+
+    def test_plain_onion_index_paste_local_only(self):
+        # Synthetic v3 address: valid checksum, no real service or connection.
+        key=bytes(range(32));version=b"\x03"
+        host=base64.b32encode(key+hashlib.sha3_256(b".onion checksum"+key+version).digest()[:2]+version).decode().lower()+".onion"
+        url="http://"+host+"/reports"
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d); source=base/"sources.txt"
+            source.write_text("# Keep existing source\ntelegram | Synthetic reports | Synthetic_News | global\n",encoding="utf-8")
+            (base/".env").write_text("TELEGRAM_API_HASH=synthetic",encoding="utf-8")
+            with patch.multiple(app,BASE=base,SOURCE_FILE=source),patch.object(app,"fetch_feed") as fetch:
+                original=app.configuration()
+                raw=original["sources"]+url+"\n"
+                payload={"revision":original["revision"],"sources":raw,"rules":original["rules"]}
+                with self.assertRaisesRegex(ValueError,"Confirm the new onion URLs"):
+                    app.save_configuration(payload)
+                self.assertFalse((base/"sources.local.txt").exists())
+                payload["reviewed_onion_indexes"]=True
+                saved=app.save_configuration(payload)
+                self.assertIn("onion-report | Reviewed onion index ",saved["sources"])
+                self.assertIn(url+" | global",saved["sources"])
+                self.assertTrue(saved["sources"].startswith(original["sources"]))
+                self.assertEqual((base/".env").read_text(),"TELEGRAM_API_HASH=synthetic")
+                srcs,errs=app.load_sources()
+                self.assertFalse(errs)
+                self.assertEqual(srcs[-1].kind,"onion-report")
+                self.assertEqual(srcs[-1].address,url)
+                self.assertEqual(srcs[-1].scope,"global")
+                fetch.assert_not_called()
+                payload["revision"]=saved["revision"]
+                payload["sources"]=saved["sources"]+url+"/\n"
+                with self.assertRaisesRegex(ValueError,"Duplicate source; already listed on line 3"):
+                    app.save_configuration(payload)
+                self.assertEqual(app.configuration()["sources"],saved["sources"])
+                for unsafe in ("http://"+host+"/", "http://"+host+"/download/file.zip", "http://"+host+"/market", "http://"+host+"/reports?token=x", "http://"+("a"*56)+".onion/reports", "https://example.invalid/reports"):
+                    with self.subTest(url=unsafe):
+                        payload["sources"]=saved["sources"]+unsafe+"\n"
+                        with self.assertRaisesRegex(ValueError,"Source line 4:"):
+                            app.save_configuration(payload)
+                self.assertEqual(app.configuration()["sources"],saved["sources"])
+                fetch.assert_not_called()
 
     def test_all_dates_and_identity(self):
         with tempfile.TemporaryDirectory() as d:
