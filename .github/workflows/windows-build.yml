@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths:
       - 'app.py'
-      - 'shared_registry.py'
       - 'india_geo.py'
       - 'report_index.py'
       - 'operator_identity.py'
@@ -159,10 +158,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.8.0'
+          $tag = 'windows-v1.8.1'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.8.0 for Windows' --notes 'Single runme.exe. Password prompt, personalized name and welcome animation, all stored dates and all state/UT relevance, owner-reviewed private GitHub source registry. Shared sources require an invited GitHub account and official GitHub CLI sign-in. Only authorized reporting metadata from approved indexes/feeds; no arbitrary crawling. Existing local credentials, Telegram session, reports and settings remain in the existing workspace. Startup lock is not DRM.'
+            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.8.1 for Windows' --notes 'Single runme.exe. Startup password and animated welcome isolated from the server in a separate GUI process. Local sources and credentials only; admin panel and shared registry removed. All state/UT relevance and existing reports, Telegram session, API keys and local settings retained. Startup password is not DRM.'
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
             gh release upload $tag dist/runme.exe --clobber
