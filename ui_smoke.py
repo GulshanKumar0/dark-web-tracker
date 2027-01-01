@@ -31,13 +31,17 @@ def check(base_url: str):
                 expect(local.locator("#activity")).to_have_text("Ready")
                 expect(local.locator("#api-summary")).to_contain_text("credentials configured")
                 expect(local.locator("#operator-badge")).to_contain_text("Currently used by")
+                expect(local.locator("#shared-settings")).to_have_count(0)
+                assert local.request.get(base_url.rstrip("/") + "/api/shared-sources").status == 404
+                assert local.request.post(base_url.rstrip("/") + "/api/shared-sources",
+                    headers={"Origin":base_url.rstrip("/"),"X-Watch-Action":"scan"},data={"action":"sync"}).status == 404
                 expect(local.locator("#days")).to_have_value("0")
                 expect(local.locator("#region option")).to_have_count(44)
-                local.locator("#shared-settings summary").click()
+                local.locator("#source-settings summary").click()
                 local.locator("#operator-name").fill("Synthetic Operator")
                 local.locator("#operator-form button").click()
                 expect(local.locator("#operator-badge")).to_have_text("Currently used by Synthetic Operator")
-                local.locator("#shared-settings summary").click()
+                local.locator("#source-settings summary").click()
                 for panel_id in ("monitoring", "source-settings", "api-settings", "source-health"):
                     panel = local.locator("#" + panel_id)
                     assert panel.get_attribute("open") is None, panel_id
@@ -78,9 +82,9 @@ def check(base_url: str):
                 viewer = browser.new_page(viewport={"width": 1440, "height": 1000})
                 viewer.on("pageerror", lambda error: errors.append(str(error)))
                 viewer.goto(f"http://127.0.0.1:{server.server_port}/")
-                expect(viewer.locator(".top-right a")).to_have_count(2)
-                expect(viewer.locator(".top-right a").first).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.8.0/runme.exe")
-                expect(viewer.get_by_text("Admin panel",exact=True)).to_have_attribute("href","https://github.com/GulshanKumar0/india-cyber-watch-intelligence-db/issues")
+                expect(viewer.locator(".top-right a")).to_have_count(1)
+                expect(viewer.locator(".top-right a").first).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.8.1/runme.exe")
+                assert viewer.get_by_text("Admin panel",exact=True).count()==0
                 assert viewer.get_by_text("Download full source code",exact=True).count()==0
                 viewer.locator("#category").select_option("Exam paper leak")
                 viewer.locator("#category").select_option("")
