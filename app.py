@@ -261,6 +261,48 @@ def validated_address(kind, address):
         raise ValueError("Use a public text reporting index, not a file or download address.")
     return address
 
+def parse_source_line(raw):
+    """Parse the existing explicit, locally reviewed configuration format."""
+    fields=[v.strip() for v in raw.split("|")]
+    if len(fields)!=4:
+        raise ValueError("Use kind | label | address | india/global, or paste a reviewed onion index URL in the dashboard.")
+    kind,label,address,scope=fields
+    if not label or len(label)>80:
+        raise ValueError("Provide a source label of 1–80 characters.")
+    if scope not in ("global","india"):
+        raise ValueError("Scope must be india or global.")
+    if kind in REPORT_INDEX_KINDS and scope!="global":
+        raise ValueError("Public reporting indexes require global scope for India relevance matching.")
+    return Source(kind,label,validated_address(kind,address),scope)
+
+def plain_onion_source(raw):
+    """Recognize a direct URL to a reviewed reporting index, not arbitrary sites.
+
+    This is an input shortcut only: no network access or source discovery.
+    Require an explicit index path so a generic onion homepage cannot be enabled
+    by accidentally pasting its address. Do not infer that a site is authorized.
+    """
+    address=validated_address("onion-report",raw.strip())
+    p=urlsplit(address)
+    # Verify the Tor v3 hostname checksum and version, not just its alphabet.
+    decoded=base64.b32decode(p.hostname[:-6].upper())
+    if len(decoded)!=35 or decoded[-1]!=3 or decoded[32:34]!=hashlib.sha3_256(b".onion checksum"+decoded[:32]+decoded[-1:]).digest()[:2]:
+        raise ValueError("Invalid v3 onion address checksum; check the copied URL.")
+    # Only allow direct paths identifying ordinary reporting indexes.
+    if not re.fullmatch(r"/(?:news|reports?|advisories|advisory|articles?|bulletins?|alerts?)(?:/index\.html?)?/?",p.path,re.I):
+        raise ValueError("Paste the direct authorized public reporting index URL (not a generic onion homepage, marketplace, or download).")
+    return Source("onion-report","Reviewed onion index "+p.hostname[:12],address,"global")
+
+def looks_like_plain_url(raw):
+    return "|" not in raw and raw.strip().lower().startswith(("http://","https://"))
+
+def source_config_identity(src):
+    """Keep stored event keys unchanged; recognize equivalent source URLs on save."""
+    if src.kind in REPORT_INDEX_KINDS:
+        p=urlsplit(src.address)
+        return (src.kind,p.scheme,p.hostname,p.port or (80 if p.scheme=="http" else 443),p.path.rstrip("/").lower() or "/")
+    return src.key
+
 def load_sources(path=None):
     path = path or (BASE / "sources.local.txt" if (BASE / "sources.local.txt").exists() else SOURCE_FILE)
     sources, errors, seen = [], [], set()
@@ -268,11 +310,7 @@ def load_sources(path=None):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         try:
-            kind, label, address, scope = [s.strip() for s in raw.split("|")]
-            if not label or len(label) > 80 or scope not in ("global", "india"):
-                raise ValueError("Provide a label and scope global or india.")
-            if kind in REPORT_INDEX_KINDS and scope != "global": raise ValueError("Reviewed public reporting indexes require report-level India matching (global scope).")
-            src = Source(kind, label, validated_address(kind, address), scope)
+            src = parse_source_line(raw)
             if src.key not in seen:
                 sources.append(src)
                 seen.add(src.key)
@@ -709,7 +747,7 @@ def fetch_feed(src, rules=None):
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.8.0","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/1.9.0","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
@@ -1204,17 +1242,30 @@ def save_configuration(payload):
         rules=validate_rules(payload.get("rules"))
         if not isinstance(raw,str) or len(raw)>50000 or len(raw.splitlines())>300:
             raise ValueError("Limit source list to 300 lines.")
-        seen=set()
+        seen={}
+        normalized=[]
         for n,line in enumerate(raw.splitlines(),1):
-            if not line.strip() or line.lstrip().startswith("#"): continue
+            if not line.strip() or line.lstrip().startswith("#"):
+                normalized.append(line)
+                continue
             try:
-                kind,label,address,scope=[v.strip() for v in line.split("|")]
-                if not label or len(label)>80 or scope not in ("global","india") or (kind in REPORT_INDEX_KINDS and scope != "global"): raise ValueError()
-                src=Source(kind,label,validated_address(kind,address),scope)
-                if src.key in seen: raise ValueError()
-                seen.add(src.key)
-            except ValueError:
-                raise ValueError(f"Check source line {n}: kind | label | address | india/global; no duplicates.")
+                if looks_like_plain_url(line):
+                    if payload.get("reviewed_onion_indexes") is not True:
+                        raise ValueError("Confirm the new onion URLs are authorized public reporting indexes before saving.")
+                    src=plain_onion_source(line)
+                    normalized.append(f"{src.kind} | {src.label} | {src.address} | {src.scope}")
+                else:
+                    src=parse_source_line(line)
+                    normalized.append(line)
+                identity=source_config_identity(src)
+                if identity in seen:
+                    raise ValueError(f"Duplicate source; already listed on line {seen[identity]}.")
+                seen[identity]=n
+            except ValueError as exc:
+                raise ValueError(f"Source line {n}: {exc}") from None
+        # Keep the original spacing and comments; only expand successfully reviewed bare URLs.
+        if any(looks_like_plain_url(v) for v in raw.splitlines()):
+            raw="\n".join(normalized)+("\n" if raw.endswith(("\n","\r")) else "")
         BASE.mkdir(parents=True,exist_ok=True)
         for path,value in ((BASE/"sources.local.txt",raw),(BASE/"keywords.local.json",json.dumps(rules,ensure_ascii=False,indent=2))):
             temp=path.with_suffix(path.suffix+".tmp")

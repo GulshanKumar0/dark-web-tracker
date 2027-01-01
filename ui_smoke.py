@@ -1,6 +1,8 @@
 """Offline browser regression checks for the packaged dashboard and CSV viewer."""
 from __future__ import annotations
 import argparse
+import base64
+import hashlib
 import functools
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +40,24 @@ def check(base_url: str):
                 expect(local.locator("#days")).to_have_value("0")
                 expect(local.locator("#region option")).to_have_count(44)
                 local.locator("#source-settings summary").click()
+                # Exercise plain URL input and persistence without making a network request.
+                key=bytes(range(32));version=b"\x03"
+                host=base64.b32encode(key+hashlib.sha3_256(b".onion checksum"+key+version).digest()[:2]+version).decode().lower()+".onion"
+                url="http://"+host+"/reports"
+                source_editor=local.locator("#source-text")
+                expect(local.locator("#save-config")).to_be_enabled()
+                previous=source_editor.input_value()
+                source_editor.fill(previous.rstrip()+"\n"+url+"\n")
+                local.locator("#save-config").click()
+                expect(local.locator("#config-message")).to_contain_text("Confirm the new onion URLs")
+                local.locator("#reviewed-onion-indexes").check()
+                local.locator("#save-config").click()
+                expect(local.locator("#config-message")).to_contain_text("Saved locally")
+                assert "onion-report | Reviewed onion index " in source_editor.input_value()
+                assert url+" | global" in source_editor.input_value()
+                source_editor.fill(previous)
+                local.locator("#save-config").click()
+                expect(local.locator("#config-message")).to_contain_text("Saved locally")
                 local.locator("#operator-name").fill("Synthetic Operator")
                 local.locator("#operator-form button").click()
                 expect(local.locator("#operator-badge")).to_have_text("Currently used by Synthetic Operator")
@@ -83,7 +103,7 @@ def check(base_url: str):
                 viewer.on("pageerror", lambda error: errors.append(str(error)))
                 viewer.goto(f"http://127.0.0.1:{server.server_port}/")
                 expect(viewer.locator(".top-right a")).to_have_count(1)
-                expect(viewer.locator(".top-right a").first).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.8.1/runme.exe")
+                expect(viewer.locator(".top-right a").first).to_have_attribute("href", "https://github.com/GulshanKumar0/dark-web-tracker/releases/download/windows-v1.9.0/runme.exe")
                 assert viewer.get_by_text("Admin panel",exact=True).count()==0
                 assert viewer.get_by_text("Download full source code",exact=True).count()==0
                 viewer.locator("#category").select_option("Exam paper leak")
