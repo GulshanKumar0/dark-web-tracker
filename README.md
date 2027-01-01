@@ -6,7 +6,7 @@ A local, browser-based Python threat-intelligence dashboard for authorized publi
 
 ## Windows executable
 
-Download [runme.exe (v1.9.1)](https://github.com/GulshanKumar0/dark-web-tracker/releases/latest/download/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
+Download [runme.exe (v2.0.0)](https://github.com/GulshanKumar0/dark-web-tracker/releases/latest/download/runme.exe). Close the older EXE, double-click `runme.exe`, enter the owner-provided startup password and your display name, then open the local dashboard. Click **Run** to launch a scan. It stores writable settings and SQLite data in `%LOCALAPPDATA%\IndiaCyberWatch`; select **Sources & keywords** to edit ignored local configuration files. The executable starts in manual mode; invoke it with `--automatic` to use automatic scheduled polling.
 
 The website at https://gulshankumar0.github.io/dark-web-tracker/ is a browser-only CSV viewer. Use the Windows executable for real monitoring; your browser cannot directly execute a downloaded program.
 
@@ -44,6 +44,13 @@ TYPE | LABEL | ADDRESS | SCOPE
 - **india**: only for genuinely India-focused reporting sources. It permits a threat match without a separate India keyword.
 
 The included starter RSS feeds may be changed or unavailable; consult Source health. For private local configuration, copy sources.txt to sources.local.txt. The application uses that file in preference to sources.txt, and Git ignores it. New configuration is read on each scan.
+
+## Upgrade to v2.0.0 – marketplace threat reporting
+
+- New **Marketplace threat intelligence** panel and **Marketplace threat report** filter. Candidate India-related marketplace exposure, investigations and disruption reports can be identified in configured established publisher feeds and licensed SOCRadar incident metadata.
+- The feature retains defensive categories, geography, bounded publisher references and a generic report headline; it does not connect to marketplaces or collect listings, leaked records, seller contacts, prices or transaction data. A report is a lead, not a verified incident.
+- No new paid API, credential or source configuration is required; coverage depends on the existing authorized reporting sources. Other source integrations, local settings and approved onion reporting remain unchanged.
+- Counts reflect the current report filters. Existing cached feeds will be reclassified on future available scans without resetting local data. Historical records that are no longer served by a feed may not receive the new tag.
 
 ## Upgrade to v1.9.1 – local Tor diagnostics
 

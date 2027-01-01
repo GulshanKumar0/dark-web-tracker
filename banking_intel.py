@@ -3,7 +3,7 @@ import datetime as dt
 import re
 from html.parser import HTMLParser
 
-ENGINE_REVISION = "banking-1.6.0"
+ENGINE_REVISION = "signals-2.0.0"
 CERT_INDEX = "https://www.cert-in.org.in/s2cMainServlet?pageid=PUBADVLIST"
 CERT_HOST = "www.cert-in.org.in"
 # Only the fixed, public advisory index is fetched. No article or document crawling.
@@ -82,7 +82,13 @@ def mentioned_banks(text):
                 hits.append(bank)
     return hits
 
+MARKETPLACE_SIGNAL = "Marketplace threat report"
+# Defensive coverage of criminal marketplace trends; ordinary commerce is excluded.
+# This is opt-in only for established publishers and licensed incident metadata.
+MARKETPLACE_CONTEXT = r"\A(?=[\s\S]*\b(?:dark[\s-]*web|dark[\s-]*net|cybercrime|illicit|criminal)\s+(?:online\s+)?market(?:place)?s?\b)(?=[\s\S]*\b(?:repor(?:t|ts|ted|ting)|warning[s]?|advisories|advisory|researcher[s]?|law enforcement|police|authorities|seized|takedown[s]?|disrupt(?:ed|ion)|exposure|breach|compromise|investigation[s]?)\b)"
+
 SIGNALS = {
+    MARKETPLACE_SIGNAL: MARKETPLACE_CONTEXT,
     "Financial theft": r"\b(?:cyber[\s-]*(?:heist|theft|robbery)|financial\s+theft|funds?\s+(?:stolen|siphoned|stole)|siphon(?:ed|ing)?\s+(?:off\s+)?(?:funds?|money|(?:rs\.?|inr)\s*|₹|\d)|(?:stole|stolen)\s+(?:funds?|money)|digital\s+heist)\b",
     "Credential compromise": r"\b(?:credentials?\s+(?:(?:were|are|was|possibly|suspected\s+to\s+be)\s+)*(?:compromis(?:ed|e)|stolen|exposed|leaked|theft)|(?:compromised|stolen|exposed|leaked)\s+(?:(?:customer|banking|login|api)\s+){0,2}credentials?|credentials?\s+of\s+(?:a\s+few\s+|some\s+)?customers?[^.!?]{0,55}\bcompromis(?:ed|e)|credential\s+(?:compromise|theft|exposure|stuffing)|(?:otp|password|api\s+key)\s+(?:theft|compromise|leak))\b",
     "Cloud infrastructure breach": r"\b(?:cloud(?:\s+(?:infrastructure|system[s]?|environment[s]?|service[s]?|platform[s]?))?\s+(?:breach|compromise|intrusion|attack|security\s+incident)|(?:suspicious|malicious|unauthori[sz]ed)\s+activity\s+(?:in|on|within|affecting|across|targeting)\s+(?:(?:parts?\s+of\s+)?(?:its|the|their)\s+)?cloud|(?:cloud|hosted)\s+(?:infrastructure|environment).*?\b(?:breached|compromised)\b)".replace(".*?", r"[^.!?]{0,80}"),
@@ -91,13 +97,15 @@ SIGNALS = {
     "Unauthorised transactions": r"\b(?:unauthori[sz]ed\s+(?:(?:banking|payment|fund[s]?|financial|bulk|digital)\s+){0,2}(?:transactions?|transfers?|withdrawals?)|fraudulent\s+(?:transactions?|transfers?|withdrawals?)|illegal\s+fund\s+transfers?|(?:payment|disbursement)\s+api[s]?\s+abuse)\b",
 }
 _SIGNAL_CATEGORIES = {
+    MARKETPLACE_SIGNAL:"Cyber threat",
     "Financial theft":"Financial fraud", "Credential compromise":"Data breach",
     "Cloud infrastructure breach":"Cyber threat", "Third-party vendor incident":"Cyber threat",
     "Malicious bot traffic":"Cyber threat", "Unauthorised transactions":"Financial fraud",
 }
 _COMPILED_SIGNALS = {name: re.compile(pat,re.I) for name,pat in SIGNALS.items()}
-def threat_signals(text):
-    return [name for name, pat in _COMPILED_SIGNALS.items() if pat.search(text)]
+def threat_signals(text, *, include_marketplace=False):
+    return [name for name, pat in _COMPILED_SIGNALS.items()
+            if (name != MARKETPLACE_SIGNAL or include_marketplace) and pat.search(text)]
 
 def signal_categories(signals):
     return {_SIGNAL_CATEGORIES[s] for s in signals}

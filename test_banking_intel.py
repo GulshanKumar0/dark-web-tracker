@@ -11,6 +11,42 @@ import banking_intel as bi
 RULES={"regions":[],"threats":{},"organizations":[]}
 
 class BankingIntelligenceTests(unittest.TestCase):
+    def test_marketplace_signal_only_for_defensive_reporting(self):
+        signal=bi.MARKETPLACE_SIGNAL
+        text="Researchers reported a cybercrime marketplace investigation affecting India"
+        self.assertNotIn(signal,bi.threat_signals(text))
+        self.assertIn(signal,bi.threat_signals(text,include_marketplace=True))
+        self.assertIsNone(app.classify(text,"global",RULES))
+        self.assertIn("Cyber threat",app.classify(text,"global",RULES,include_marketplace=True)[0])
+        for other in ("Researchers report on an Indian clothing marketplace",
+                      "Dark web marketplace directory",
+                      "Police reported a darknet marketplace disruption in Germany"):
+            self.assertIsNone(app.classify(other,"global",RULES,include_marketplace=True))
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(app,BASE=Path(tmp),DATA=Path(tmp),DB=Path(tmp)/"test.sqlite",SOURCE_FILE=Path(tmp)/"sources.txt"):
+            app.SOURCE_FILE.write_text("# synthetic sources",encoding="utf-8")
+            publisher=app.Source("rss","Approved public news","https://www.bleepingcomputer.com/feed/","global")
+            untrusted=app.Source("rss","Approved public news","https://example.invalid/rss","global")
+            onion=app.Source("onion-rss","Approved public news","http://"+"a"*56+".onion/rss","global")
+            provider=app.Source("socradar","Licensed metadata","api","global")
+            stamp=app.now()
+            payload={"incidents":[{"id":"1","title":"Researchers reported a darknet marketplace takedown","country":"IN","post_url":"http://"+"a"*56+".onion/listing"},
+                                   {"id":"2","title":"Researchers reported a darknet marketplace takedown","country":"DE"}]}
+            provider_rows=app.socradar_rows(payload,"https://api.socradar.io/incidents")
+            self.assertEqual(len(provider_rows),1)
+            self.assertNotIn(".onion",str(provider_rows))
+            with app.connect() as c:
+                self.assertEqual(app.record(c,publisher,"safe",text,"https://www.bleepingcomputer.com/news/security/synthetic-report",stamp,public_title="Unarchived details private@example.invalid",rules=RULES),1)
+                self.assertEqual(app.record(c,untrusted,"untrusted",text,"",stamp,rules=RULES),0)
+                self.assertEqual(app.record(c,onion,"onion",text,"",stamp,rules=RULES),0)
+                self.assertEqual(app.record(c,provider,"provider",text,"http://"+"a"*56+".onion/listing",stamp,rules=RULES),1)
+            rows=app.query_events({"signal":[signal]})
+            self.assertEqual(len(rows),2)
+            self.assertTrue(all(r["headline"]=="Marketplace-related threat report" for r in rows))
+            self.assertNotIn(".onion",str(rows))
+            self.assertNotIn("private@example.invalid",str(rows))
+            self.assertEqual(app.dashboard({})["signal_counts"][signal],2)
+
+
     def test_regression_missed_incidents(self):
         cases = [
             ("Axis Bank detects cybersecurity incident","Axis Bank",None),

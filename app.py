@@ -204,9 +204,16 @@ def org_token(name, rules):
 def watched_tokens(text,rules):
     return {org_token(aliases[0],rules) for aliases in rules["organizations"] if any(literal_match(text,a) for a in aliases)}
 
-def classify(text, scope, rules=None):
+def marketplace_reporting_source(src):
+    # Trust the known publisher endpoint, not arbitrary source labels or onion URLs.
+    return (src.kind == "socradar"
+            or (src.kind == "cert-in" and src.address == bi.CERT_INDEX)
+            or (src.kind == "rss" and urlsplit(src.address).hostname in bi.HEADLINE_HOSTS))
+
+
+def classify(text, scope, rules=None, *, include_marketplace=False):
     rules = load_rules() if rules is None else rules
-    signals = bi.threat_signals(text)
+    signals = bi.threat_signals(text, include_marketplace=include_marketplace)
     extra_categories = bi.signal_categories(signals)
     matches = [k for k, v in CATEGORIES.items() if k in extra_categories or re.search(v, text, re.I) or any(literal_match(text,p) for p in rules["threats"].get(k,[]))]
     banks = bi.mentioned_banks(text)
@@ -715,7 +722,7 @@ def socradar_rows(payload, url):
         # Only use bounded metadata fields transiently for classification.
         words = " ".join(primitive(item, k) for k in ("title","name","category","type","incident_main_type","incident_sub_type","description","summary","sector","industry","activity","victim_sector","country","country_name"))
         content = clean_text(" ".join((marker, "ransomware" if is_ransom else "", words)))
-        if not classify(content, "global"):
+        if not classify(content, "global", include_marketplace=True):
             continue
         date = report_date(item)
         ident = event_id(item, primitive(item,"title","name","victim"), primitive(item,"group","threat_actor"), date)
@@ -817,7 +824,7 @@ def fetch_feed(src, rules=None):
     revision=rules_revision(src,rules)
     with connect() as c:
         cache=c.execute("SELECT * FROM feed_cache WHERE source_key=?", (src.key,)).fetchone()
-    headers={"User-Agent":"IndiaCyberWatch/1.9.1","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
+    headers={"User-Agent":"IndiaCyberWatch/2.0.0","Accept":"text/html" if src.kind=="cert-in" or src.kind in REPORT_INDEX_KINDS else "application/rss+xml,application/atom+xml,application/xml,text/xml"}
     if src.kind!="cert-in" and cache and cache["revision"]==revision:
         if cache["etag"] and not re.search(r"[\r\n]",cache["etag"]): headers["If-None-Match"]=cache["etag"]
         if cache["modified"] and not re.search(r"[\r\n]",cache["modified"]): headers["If-Modified-Since"]=cache["modified"]
@@ -953,10 +960,27 @@ def parse_feed(src, blob):
 
 def record(c, src, ident, content, link, published, organization="", attribution=None, demo=False, public_title="", rules=None):
     rules=load_rules() if rules is None else rules
-    result = classify(content, src.scope, rules)
+    market_source = marketplace_reporting_source(src)
+    result = classify(content, src.scope, rules, include_marketplace=market_source)
     if not result:
         return 0
     cats, regions, sectors, priority, basis = result
+    signals=bi.threat_signals(content, include_marketplace=market_source)
+    marketplace=bi.MARKETPLACE_SIGNAL in signals
+    if marketplace:
+        # Link only to the established publisher's reporting reference or fixed
+        # provider landing page; never retain direct market, seller or listing URLs.
+        if src.kind == "rss":
+            link = same_origin_link(src, link) if link else ""
+        elif src.kind == "socradar":
+            link = "https://platform.socradar.com/"
+        elif src.kind == "cert-in":
+            try:
+                p = urlsplit(link)
+                if p.scheme != "https" or p.hostname != bi.CERT_HOST or p.username or p.password:
+                    link = ""
+            except ValueError:
+                link = ""
     exam=ei.match(content,src.scope,bool(india_regions(content)))
     # Never expose links to suspected sellers or unreviewed paper-file offers.
     if src.kind in REPORT_INDEX_KINDS and report_index.UNSAFE.search(content):
@@ -970,13 +994,14 @@ def record(c, src, ident, content, link, published, organization="", attribution
     # Separate mentions and source evidence from provider-supplied victim attribution.
     # Only whitelisted publisher headlines are retained; never retain raw messages.
     banks=bi.mentioned_banks(content)
-    signals=bi.threat_signals(content)
     allowed_headline=src.kind=="cert-in" or (src.kind=="rss" and urlsplit(src.address).hostname in bi.HEADLINE_HOSTS)
     title=bi.headline(public_title) if allowed_headline and public_title else ""
     evidence=("Security advisory" if src.kind=="cert-in" else
               bi.OFFICIAL_FEEDS.get(src.address,"Public news report") if src.kind=="rss" else
               "Provider claim" if src.kind in API_SOURCE_KINDS else
               "Synthetic example" if demo else "Unverified public report")
+    if marketplace:
+        title="Marketplace-related threat report"
     if exam:
         title="Exam integrity: " + " / ".join(exam["exams"]) + " — " + exam["status"]
         evidence="Unverified exam report: " + exam["status"]

@@ -25,3 +25,5 @@ main{max-width:1488px;padding:25px 24px 34px;margin:auto;min-width:0}.intro{marg
 
 .operator-badge{display:inline-flex;max-width:245px;overflow-wrap:anywhere;font-weight:650;color:#a8f4df;background:#173632;border:1px solid #315f58;padding:7px 10px;border-radius:8px;font-size:12px}
 .results-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.results-controls #results{flex:1;min-width:160px}.results-controls button{font-size:11px;padding:6px 10px}
+
+.marketplace-panel{margin-bottom:18px;border-left:3px solid var(--accent)}.marketplace-panel .section-title{align-items:center;flex-wrap:wrap}.marketplace-panel .muted{margin-bottom:0}.marketplace-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.marketplace-actions strong{font-size:28px;font-variant-numeric:tabular-nums;color:var(--accent)}

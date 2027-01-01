@@ -158,10 +158,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-v1.9.1'
+          $tag = 'windows-v2.0.0'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v1.9.1 for Windows' --notes 'Single runme.exe. Corrects the Tor Browser proxy port mismatch with local-only SOCKS5 diagnostics and Auto/9150/9050 settings. Retains reviewed reporting source restrictions, India relevance, local sources, reports, credentials, Telegram session, password and welcome; no direct fallback or arbitrary site crawling.'
+            gh release create $tag dist/runme.exe --target "$env:GITHUB_SHA" --latest --title 'India Cyber Watch v2.0.0 for Windows' --notes 'Single runme.exe. Adds marketplace threat report metadata classification, dashboard panel and filter from established publishers and licensed incident reports; no direct marketplace collection. Keeps approved onion reporting, Tor diagnostics, existing sources, local data, credentials, Telegram session, password and welcome.'
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
             gh release upload $tag dist/runme.exe --clobber

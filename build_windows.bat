@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Building India Cyber Watch v1.9.1 locally. No GitHub upload or release publication.
+echo Building India Cyber Watch v2.0.0 locally. No GitHub upload or release publication.
 where py >nul 2>&1
 if errorlevel 1 goto nopy
 if not exist ".venv\Scripts\python.exe" (

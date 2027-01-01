@@ -108,6 +108,7 @@ function render(d){
   $("last").textContent="Last scan: "+fmt(d.state.last_scan);$("activity").textContent=d.state.running?"Scanning…":"Ready";
   $("activity").className="status"+(d.state.running?" running":"");$("scan").disabled=d.state.running; $("workspace").textContent="Config folder: "+d.workspace;
   bars("categories",d.category_counts);bars("platforms",d.source_counts,platform);
+  $("marketplace-count").textContent=d.signal_counts?.["Marketplace threat report"]??0;
   $("results").textContent="Showing "+d.groups.length+" of "+d.incidents+" potential incidents · "+d.matching+" matching reports · "+d.stored+" non-demo reports stored";
   const openGroups=new Set(Array.from($("events").querySelectorAll("details[open]")).map(d=>d.dataset.group));
   $("events").replaceChildren();
@@ -227,6 +228,7 @@ $("add-recommended").addEventListener("click",()=>{
 $("config-form").addEventListener("submit",async e=>{e.preventDefault();$("save-config").disabled=true;try{const rules={regions:lines($("region-keywords").value),threats:Object.fromEntries(threatCats.map(c=>[c,lines(threatBoxes[c].value)])),organizations:lines($("org-keywords").value).map(l=>l.split("|").map(v=>v.trim()).filter(Boolean))};const d=await localPost("/api/configuration",{revision,sources:$("source-text").value,rules,reviewed_onion_indexes:$("reviewed-onion-indexes").checked});configFill(d);$("config-message").textContent="Saved locally. Rules apply to future scans; live channel list refreshes within the next catch-up cycle.";refresh();}catch(e){$("config-message").textContent=e.message;}finally{$("save-config").disabled=false;}});
 for(const [id,action] of [["tg-start","telegram-start"],["tg-stop","telegram-stop"],["schedule-start","schedule-start"],["schedule-stop","schedule-stop"]])$(id).addEventListener("click",async()=>{try{const d=await localPost("/api/monitor",{action,interval:Number($("schedule-interval").value),watch_public:$("tg-public-watch").checked});$("monitor-message").textContent=d.status;refresh();}catch(e){$("monitor-message").textContent=e.message;}});
 $("exam-search").addEventListener("click",async()=>{try{$("exam-search").disabled=true;await localPost("/api/monitor",{action:"exam-search",query:$("exam-query").value});refresh();}catch(e){$("exam-search-status").textContent=e.message;$("exam-search").disabled=false;}});
+$("marketplace-filter").addEventListener("click",()=>{for(const id of ["q","category","kind","region"])$(id).value="";$("signal").value="Marketplace threat report";page=1;refresh();$("reports").scrollIntoView({behavior:"smooth"});});
 $("exam-filter").addEventListener("click",()=>{$("category").value="Exam paper leak";$("kind").value="";$("signal").value="";$("q").value="";$("region").value="";page=1;refresh();document.getElementById("reports").scrollIntoView({behavior:"smooth"});});
 configLoad();
 

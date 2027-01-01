@@ -33,6 +33,10 @@ def check(base_url: str):
                 expect(local.locator("#activity")).to_have_text("Ready")
                 expect(local.locator("#api-summary")).to_contain_text("credentials configured")
                 expect(local.locator("#operator-badge")).to_contain_text("Currently used by")
+                expect(local.locator("#marketplace-count")).to_have_text("0")
+                local.locator("#marketplace-filter").click()
+                expect(local.locator("#signal")).to_have_value("Marketplace threat report")
+                local.locator("#signal").select_option("")
                 expect(local.locator("#shared-settings")).to_have_count(0)
                 assert local.request.get(base_url.rstrip("/") + "/api/shared-sources").status == 404
                 assert local.request.post(base_url.rstrip("/") + "/api/shared-sources",
